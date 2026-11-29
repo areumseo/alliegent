@@ -570,7 +570,7 @@ class Jobs:
         )
         rows = await run_import(
             self.agenda, events, categories, cfg.resolved_path, first, cfg.days,
-            commit=commit,
+            commit=commit, include_all_day=cfg.include_all_day,
         )
         return import_message(rows, preview=not commit)
 
