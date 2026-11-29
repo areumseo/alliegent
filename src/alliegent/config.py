@@ -324,6 +324,9 @@ class CalendarImportConfig(BaseModel):
     every_minutes: int = 15
     # How far ahead to copy, counting today.
     days: int = 14
+    # All-day events (holidays, birthdays, trips) are not copied unless this
+    # is on: they mark the day rather than being something to do in it.
+    include_all_day: bool = False
     # Every key ever imported, so a row deleted in Notion is not brought back
     # on the next run. data/ is gitignored and survives the updater's reset.
     imported_path: str = "data/calendar_imported.json"

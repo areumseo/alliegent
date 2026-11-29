@@ -56,9 +56,11 @@ class Agenda:
         self.added.append((title, day, at, category, calendar_id))
 
 
-def plan(agenda, events, mapping="Work=Work; Gym=Exercise", imported=None, days=14):
+def plan(agenda, events, mapping="Work=Work; Gym=Exercise", imported=None, days=14,
+         include_all_day=True):
     return ci.plan_import(
-        agenda, events, ci.parse_categories(mapping), imported or {}, TODAY, days
+        agenda, events, ci.parse_categories(mapping), imported or {}, TODAY, days,
+        include_all_day=include_all_day,
     )
 
 
@@ -86,6 +88,25 @@ async def test_a_new_event_becomes_a_row_with_its_calendars_category_and_time():
 async def test_an_all_day_event_has_no_time():
     [row] = await plan(Agenda(), [ev("Trip", TODAY, cal="Gym")])
     assert row.at is None and row.category == "Exercise"
+
+
+async def test_all_day_events_are_skipped_by_default():
+    rows = await ci.plan_import(
+        Agenda(), [ev("Holiday", TODAY), ev("Shift", TODAY, at=time(9))],
+        {}, {}, TODAY, 14,
+    )
+    assert [r.title for r in rows] == ["Shift"]
+
+
+async def test_a_skipped_all_day_event_is_not_remembered(tmp_path):
+    """So switching include_all_day on later still brings it in."""
+    path = tmp_path / "imported.json"
+    holiday = ev("Holiday", TODAY)
+    assert await ci.run_import(Agenda(), [holiday], {}, path, TODAY, 14) == []
+    added = await ci.run_import(
+        Agenda(), [holiday], {}, path, TODAY, 14, include_all_day=True
+    )
+    assert [r.title for r in added] == ["Holiday"]
 
 
 async def test_an_unmapped_calendar_takes_the_category_from_past_titles():
@@ -172,7 +193,7 @@ async def test_a_preview_writes_nothing_anywhere(tmp_path):
     path = tmp_path / "imported.json"
     agenda = Agenda()
     rows = await ci.run_import(
-        agenda, [ev("Shift", TODAY)], {}, path, TODAY, 14, commit=False
+        agenda, [ev("Shift", TODAY, at=time(9))], {}, path, TODAY, 14, commit=False
     )
     assert [r.title for r in rows] == ["Shift"]
     assert agenda.added == [] and not path.exists()
@@ -182,7 +203,8 @@ async def test_a_row_notion_refuses_is_not_remembered_so_it_is_tried_again(tmp_p
     path = tmp_path / "imported.json"
     agenda = Agenda(fail={"Broken"})
     added = await ci.run_import(
-        agenda, [ev("Broken", TODAY), ev("Fine", TODAY)], {}, path, TODAY, 14
+        agenda, [ev("Broken", TODAY, at=time(9)), ev("Fine", TODAY, at=time(10))],
+        {}, path, TODAY, 14,
     )
     assert [r.title for r in added] == ["Fine"]
     assert list(json.loads(path.read_text())) == ["Fine-uid/2026-11-28"]

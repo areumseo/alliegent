@@ -20,6 +20,11 @@ next run. A row that is already there under the same title on the same day is
 taken to be the event too: that is how an item added with `/add … cal: true`,
 which went into the agenda first, is not imported back as a second copy.
 
+**All-day events are left out by default.** They are mostly holidays,
+birthdays and trips -- markers on the day rather than something to do -- and
+they would crowd the agenda with rows to tick off. `include_all_day = true`
+under `[calendar_import]` copies them too.
+
 **It adds; it does not follow.** A moved event appears on its new day as a new
 row and the old row stays; a cancelled one stays in the agenda. Following edits
 and deletions would mean deleting rows on the calendar's say-so, and a misread
@@ -117,9 +122,12 @@ async def plan_import(
     imported: dict[str, str],
     first: date,
     days: int,
+    *,
+    include_all_day: bool = False,
 ) -> list[Planned]:
     """The occurrences not yet in the agenda, with the category each would get.
-    Reads the agenda; writes nothing."""
+    All-day events are skipped unless `include_all_day`. Reads the agenda;
+    writes nothing."""
     last = first + timedelta(days=days - 1)
     existing = await agenda.items_between(first, last)
     keys_in_notion = {i.calendar_id for i in existing if i.calendar_id}
@@ -132,7 +140,11 @@ async def plan_import(
     planned: list[Planned] = []
     seen: set[str] = set()
     ordered = sorted(
-        (e for e in events if e.day and first <= e.day <= last),
+        (
+            e for e in events
+            if e.day and first <= e.day <= last
+            and (include_all_day or not (e.all_day or e.start is None))
+        ),
         key=lambda e: (e.day, e.sort_key()),
     )
     for event in ordered:
@@ -165,6 +177,7 @@ async def run_import(
     days: int,
     *,
     commit: bool = True,
+    include_all_day: bool = False,
 ) -> list[Planned]:
     """Add the new occurrences to the agenda and remember their keys.
 
@@ -172,7 +185,10 @@ async def run_import(
     Notion or to the file.
     """
     imported = load_imported(imported_path)
-    planned = await plan_import(agenda, events, categories, imported, first, days)
+    planned = await plan_import(
+        agenda, events, categories, imported, first, days,
+        include_all_day=include_all_day,
+    )
     if not commit:
         return planned
     added: list[Planned] = []
