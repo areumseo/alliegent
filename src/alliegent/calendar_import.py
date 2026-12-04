@@ -30,7 +30,8 @@ its day but changes its clock time, the row's time is changed to match. A
 class that is rebooked usually comes back as a new event (a new UID) under the
 same title on the same day; when the row of that title was copied from an
 event the calendar no longer has, that row is moved to the new time and takes
-the new key, rather than being kept at the old time beside no new row.
+the new key, rather than being kept at the old time beside no new row. A row
+marked Canceled is never moved: the rebooked event gets a new row instead.
 
 **Otherwise it adds; it does not follow.** A moved event appears on its new day
 as a new row and the old row stays; a cancelled one stays in the agenda.
@@ -172,8 +173,12 @@ async def plan_import(
         if row is not None:
             # Already copied. Its time is kept in step while it stays on the
             # same day. A row with no time had it cleared by hand, and an
-            # all-day event has none to give, so both are left alone.
-            if at is not None and row.at is not None and row.at != at:
+            # all-day event has none to give, so both are left alone; so is a
+            # row marked Canceled, which should not reappear at a new time.
+            if (
+                at is not None and row.at is not None and row.at != at
+                and not row.canceled
+            ):
                 planned.append(Planned(
                     event.summary, event.day, at, row.category, key,
                     moves=row.id, was=row.at,
@@ -181,7 +186,13 @@ async def plan_import(
             continue
         if key in imported:
             continue
-        same = by_title_day.get((event.day, _norm(event.summary)), [])
+        # A canceled row copied from an event the calendar no longer has is
+        # done with: it neither stands for this event nor moves to it, so a
+        # class canceled at its old time and rebooked gets a row of its own.
+        same = [
+            r for r in by_title_day.get((event.day, _norm(event.summary)), [])
+            if not (r.canceled and r.calendar_id and r.calendar_id not in current)
+        ]
         if same:
             stale = next(
                 (
