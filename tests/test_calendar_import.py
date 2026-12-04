@@ -24,10 +24,10 @@ def ev(summary, day, *, at=None, cal="Work", uid=None):
     return Event(summary, start, at is None, uid or f"{summary}-uid", cal, day)
 
 
-def item(title, day, *, key="", at=None):
+def item(title, day, *, key="", at=None, canceled=False):
     return AgendaItem(
-        id=title, title=title, day=day, status="Not started", done=False, url="",
-        calendar_id=key, at=at,
+        id=title, title=title, day=day, status="Canceled" if canceled else "Not started",
+        done=canceled, url="", calendar_id=key, at=at, canceled=canceled,
     )
 
 
@@ -170,6 +170,31 @@ async def test_a_rebooked_event_moves_the_row_of_the_event_that_is_gone():
     [row] = await plan(agenda, [new])
     assert row.moves == "Private class"
     assert (row.at, row.was, row.key) == (time(21, 30), time(10, 30), f"new-uid/{TODAY}")
+
+
+async def test_a_canceled_row_is_not_moved_and_the_rebooked_event_gets_a_new_row():
+    """The old class was marked Canceled; moving it would hide the new one."""
+    agenda = Agenda([
+        item("Private class", TODAY, key=f"old-uid/{TODAY}", at=time(10, 30), canceled=True),
+    ])
+    new = ev("Private class", TODAY, at=time(21, 30), uid="new-uid")
+    [row] = await plan(agenda, [new])
+    assert row.moves is None
+    assert (row.at, row.key) == (time(21, 30), f"new-uid/{TODAY}")
+
+
+async def test_a_canceled_row_whose_event_changed_time_stays_put():
+    event = ev("Shift", TODAY, at=time(14))
+    agenda = Agenda([
+        item("Shift", TODAY, key=ci.event_key(event), at=time(9), canceled=True),
+    ])
+    assert await plan(agenda, [event]) == []
+
+
+async def test_a_canceled_row_added_by_hand_still_stands_for_the_event():
+    """Canceled in the agenda but left in the calendar: no second row."""
+    agenda = Agenda([item("Dentist", TODAY, at=time(15), canceled=True)])
+    assert await plan(agenda, [ev("Dentist", TODAY, at=time(15))]) == []
 
 
 async def test_a_same_titled_row_whose_event_is_still_there_is_not_moved():
