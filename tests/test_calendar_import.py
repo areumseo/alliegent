@@ -24,10 +24,10 @@ def ev(summary, day, *, at=None, cal="Work", uid=None):
     return Event(summary, start, at is None, uid or f"{summary}-uid", cal, day)
 
 
-def item(title, day, *, key=""):
+def item(title, day, *, key="", at=None):
     return AgendaItem(
         id=title, title=title, day=day, status="Not started", done=False, url="",
-        calendar_id=key,
+        calendar_id=key, at=at,
     )
 
 
@@ -39,6 +39,7 @@ class Agenda:
         self.guesses = guesses or {}
         self.fail = set(fail)
         self.added = []
+        self.moved = []
         self.props = SimpleNamespace(category="Category", calendar_id="Calendar ID")
 
     async def items_between(self, first, last):
@@ -54,6 +55,14 @@ class Agenda:
         if title in self.fail:
             raise RuntimeError("Notion said no")
         self.added.append((title, day, at, category, calendar_id))
+
+    async def set_time(self, page_id, day, at):
+        if page_id in self.fail:
+            raise RuntimeError("Notion said no")
+        self.moved.append((page_id, day, at))
+
+    async def set_calendar_id(self, page_id, key):
+        self.moved.append((page_id, key))
 
 
 def plan(agenda, events, mapping="Work=Work; Gym=Exercise", imported=None, days=14,
@@ -137,6 +146,55 @@ async def test_the_same_title_on_the_same_day_is_taken_to_be_the_event():
     """How an item added with /add … cal: true is not imported back."""
     agenda = Agenda([item("dentist  appointment", TODAY)])
     assert await plan(agenda, [ev("Dentist Appointment", TODAY, at=time(15))]) == []
+
+
+async def test_a_copied_event_whose_time_changed_moves_its_row():
+    event = ev("Shift", TODAY, at=time(14))
+    agenda = Agenda([item("Shift", TODAY, key=ci.event_key(event), at=time(9))])
+    [row] = await plan(agenda, [event])
+    assert (row.moves, row.at, row.was) == ("Shift", time(14), time(9))
+
+
+async def test_a_copied_event_at_the_same_time_is_left_alone():
+    event = ev("Shift", TODAY, at=time(9))
+    agenda = Agenda([item("Shift", TODAY, key=ci.event_key(event), at=time(9))])
+    assert await plan(agenda, [event]) == []
+
+
+async def test_a_rebooked_event_moves_the_row_of_the_event_that_is_gone():
+    """A class rebooked to the evening comes back with a new UID."""
+    agenda = Agenda([
+        item("Private class", TODAY, key=f"old-uid/{TODAY}", at=time(10, 30)),
+    ])
+    new = ev("Private class", TODAY, at=time(21, 30), uid="new-uid")
+    [row] = await plan(agenda, [new])
+    assert row.moves == "Private class"
+    assert (row.at, row.was, row.key) == (time(21, 30), time(10, 30), f"new-uid/{TODAY}")
+
+
+async def test_a_same_titled_row_whose_event_is_still_there_is_not_moved():
+    """Two classes of the same name on one day: each keeps its own row."""
+    first = ev("Class", TODAY, at=time(9), uid="a")
+    agenda = Agenda([item("Class", TODAY, key=ci.event_key(first), at=time(9))])
+    second = ev("Class", TODAY, at=time(18), uid="b")
+    assert await plan(agenda, [first, second]) == []
+
+
+async def test_a_row_added_by_hand_is_not_moved_by_a_same_titled_event():
+    agenda = Agenda([item("Dentist", TODAY, at=time(10))])
+    assert await plan(agenda, [ev("Dentist", TODAY, at=time(15))]) == []
+
+
+async def test_a_run_moves_the_row_and_remembers_the_new_key(tmp_path):
+    path = tmp_path / "imported.json"
+    agenda = Agenda([item("Class", TODAY, key=f"old/{TODAY}", at=time(10, 30))])
+    moved = await ci.run_import(
+        agenda, [ev("Class", TODAY, at=time(21, 30), uid="new")], {}, path, TODAY, 14,
+    )
+    assert [r.title for r in moved] == ["Class"]
+    assert agenda.added == []
+    assert agenda.moved == [("Class", TODAY, time(21, 30)), ("Class", f"new/{TODAY}")]
+    assert json.loads(path.read_text()) == {f"new/{TODAY}": TODAY.isoformat()}
 
 
 async def test_the_same_title_on_another_day_is_still_added():
@@ -236,6 +294,16 @@ def test_the_message_lists_what_was_added():
         "📅 **From the calendar** — added 2 to the agenda",
         "• Shift (Sat 11/28 09:30) · Work",
         "• Trip (Sat 11/28)",
+    ]
+
+
+def test_the_message_says_what_moved_and_from_when():
+    text = ci.import_message([
+        ci.Planned("Class", TODAY, time(21, 30), "Study", "k1", moves="p1", was=time(10, 30)),
+    ])
+    assert text.splitlines() == [
+        "📅 **From the calendar** — moved 1",
+        "• Class (Sat 11/28 21:30) · Study · moved from 10:30",
     ]
 
 

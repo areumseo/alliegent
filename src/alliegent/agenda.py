@@ -420,6 +420,14 @@ class AgendaService:
             page_id, {self.props.date: n.date_prop(day, at=at, tz=self._cfg.tz)}
         )
 
+    async def set_calendar_id(self, page_id: str, key: str) -> None:
+        """Point a row at the calendar occurrence it now stands for."""
+        if not self.props.calendar_id:
+            raise ValueError("This agenda has no Calendar ID column.")
+        await self._client.update_page(
+            page_id, {self.props.calendar_id: n.rich_text(key)}
+        )
+
     async def trash(self, page_id: str) -> None:
         """Move an item to Notion's trash — recoverable, not a hard delete."""
         await self._client.trash_page(page_id)

@@ -25,10 +25,17 @@ birthdays and trips -- markers on the day rather than something to do -- and
 they would crowd the agenda with rows to tick off. `include_all_day = true`
 under `[calendar_import]` copies them too.
 
-**It adds; it does not follow.** A moved event appears on its new day as a new
-row and the old row stays; a cancelled one stays in the agenda. Following edits
-and deletions would mean deleting rows on the calendar's say-so, and a misread
-deletion costs more than a stale row someone can tick off.
+**A new time on the same day moves the row.** When an event it copied keeps
+its day but changes its clock time, the row's time is changed to match. A
+class that is rebooked usually comes back as a new event (a new UID) under the
+same title on the same day; when the row of that title was copied from an
+event the calendar no longer has, that row is moved to the new time and takes
+the new key, rather than being kept at the old time beside no new row.
+
+**Otherwise it adds; it does not follow.** A moved event appears on its new day
+as a new row and the old row stays; a cancelled one stays in the agenda.
+Following deletions would mean deleting rows on the calendar's say-so, and a
+misread deletion costs more than a stale row someone can tick off.
 """
 
 from __future__ import annotations
@@ -60,6 +67,10 @@ class Planned:
     at: time | None
     category: str | None
     key: str
+    # Set when the row is not new but an existing one moved to `at`: its page
+    # id, and the time it had.
+    moves: str | None = None
+    was: time | None = None
 
 
 def parse_categories(raw: str) -> dict[str, str]:
@@ -130,11 +141,14 @@ async def plan_import(
     writes nothing."""
     last = first + timedelta(days=days - 1)
     existing = await agenda.items_between(first, last)
-    keys_in_notion = {i.calendar_id for i in existing if i.calendar_id}
-    titles_by_day: dict[date, set[str]] = {}
+    rows_by_key = {i.calendar_id: i for i in existing if i.calendar_id}
+    by_title_day: dict[tuple[date, str], list] = {}
     for item in existing:
         if item.day:
-            titles_by_day.setdefault(item.day, set()).add(_norm(item.title))
+            by_title_day.setdefault((item.day, _norm(item.title)), []).append(item)
+    # Every occurrence the calendar has now, all-day ones included: a row whose
+    # key is not among them was copied from an event since moved or removed.
+    current = {event_key(e) for e in events if e.day}
 
     offered = set(await agenda.category_names()) if agenda.props.category else set()
     planned: list[Planned] = []
@@ -147,12 +161,47 @@ async def plan_import(
         ),
         key=lambda e: (e.day, e.sort_key()),
     )
+    claimed: set[str] = set()
     for event in ordered:
         key = event_key(event)
-        if key in seen or key in imported or key in keys_in_notion:
+        if key in seen:
             continue
         seen.add(key)
-        if _norm(event.summary) in titles_by_day.get(event.day, set()):
+        at = None if event.all_day or event.start is None else event.start.time()
+        row = rows_by_key.get(key)
+        if row is not None:
+            # Already copied. Its time is kept in step while it stays on the
+            # same day. A row with no time had it cleared by hand, and an
+            # all-day event has none to give, so both are left alone.
+            if at is not None and row.at is not None and row.at != at:
+                planned.append(Planned(
+                    event.summary, event.day, at, row.category, key,
+                    moves=row.id, was=row.at,
+                ))
+            continue
+        if key in imported:
+            continue
+        same = by_title_day.get((event.day, _norm(event.summary)), [])
+        if same:
+            stale = next(
+                (
+                    r for r in same
+                    if r.calendar_id and r.calendar_id not in current
+                    and r.id not in claimed
+                ),
+                None,
+            )
+            if (
+                stale is not None and at is not None
+                and stale.at is not None and stale.at != at
+            ):
+                # Rebooked: the row's own event is gone and one of the same
+                # title is on the same day at another time.
+                claimed.add(stale.id)
+                planned.append(Planned(
+                    event.summary, event.day, at, stale.category, key,
+                    moves=stale.id, was=stale.at,
+                ))
             continue
         category = categories.get(event.calendar.casefold())
         if category and category not in offered:
@@ -163,7 +212,6 @@ async def plan_import(
             category = None
         if category is None:
             category = await agenda.guess_category(event.summary, event.day)
-        at = None if event.all_day or event.start is None else event.start.time()
         planned.append(Planned(event.summary, event.day, at, category, key))
     return planned
 
@@ -179,7 +227,8 @@ async def run_import(
     commit: bool = True,
     include_all_day: bool = False,
 ) -> list[Planned]:
-    """Add the new occurrences to the agenda and remember their keys.
+    """Add the new occurrences to the agenda, move the rows whose time changed,
+    and remember their keys.
 
     `commit=False` reports what would be added without writing anything, to
     Notion or to the file.
@@ -194,13 +243,18 @@ async def run_import(
     added: list[Planned] = []
     for row in planned:
         try:
-            await agenda.add_item(
-                row.title, row.day, at=row.at, category=row.category, calendar_id=row.key
-            )
+            if row.moves:
+                await agenda.set_time(row.moves, row.day, row.at)
+                await agenda.set_calendar_id(row.moves, row.key)
+            else:
+                await agenda.add_item(
+                    row.title, row.day, at=row.at, category=row.category,
+                    calendar_id=row.key,
+                )
         except Exception:
             # One row Notion will not take should not cost the others; it is
             # not remembered, so the next run tries it again.
-            log.exception("calendar import: could not add %r", row.title)
+            log.exception("calendar import: could not write %r", row.title)
             continue
         imported[row.key] = row.day.isoformat()
         added.append(row)
@@ -212,15 +266,24 @@ async def run_import(
 
 
 def import_message(rows: list[Planned], *, preview: bool = False) -> str | None:
-    """What was added, for the agenda channel. Nothing when nothing was."""
+    """What was added or moved, for the agenda channel. Nothing when nothing was."""
     if not rows:
         return None
-    head = "📅 **From the calendar** — " + (
-        "would add" if preview else f"added {len(rows)} to the agenda"
-    )
-    lines = [head]
+    added = sum(1 for r in rows if not r.moves)
+    moved = len(rows) - added
+    if preview:
+        done = "would add" if not moved else "would add or move"
+    else:
+        parts = ([f"added {added} to the agenda"] if added else []) + (
+            [f"moved {moved}"] if moved else []
+        )
+        done = ", ".join(parts)
+    lines = ["📅 **From the calendar** — " + done]
     for row in rows:
         when = reports.fmt_date(row.day) + (f" {reports.fmt_time(row.at)}" if row.at else "")
         tag = f" · {row.category}" if row.category else ""
+        if row.moves:
+            was = reports.fmt_time(row.was) if row.was else "no time"
+            tag += f" · moved from {was}"
         lines.append(f"• {row.title} ({when}){tag}")
     return "\n".join(lines)
