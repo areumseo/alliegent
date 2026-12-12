@@ -463,6 +463,7 @@ def test_change_covers_every_editable_field():
         "priority",
         "project",
         "name",
+        "status",
         "from",
     }
 
@@ -483,3 +484,89 @@ def test_ops_command_registers_on_the_bot():
     bot = make_bot()
     ops.register(bot, None, lambda: None)
     assert "ops" in {command.name for command in bot.tree.get_commands()}
+
+
+# -- /change status ----------------------------------------------------------
+# /done only completes and /cleanup only cancels calendar rows; `status` on
+# /change sets any status, so an item can be started, reopened or canceled.
+
+
+def status_bot(schema: dict | None = None):
+    from .test_status_groups import status_schema
+
+    client = FakeNotionClient(schema=schema or status_schema(closed_name="Canceled"))
+    config = Config()
+    bot = AlliegentBot(
+        config=config,
+        agenda=AgendaService(client, config, "agenda-db"),
+        projects=None,
+        secrets=Secrets(discord_channel_id=123),
+    )
+    return client, bot
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [
+        ("On hold", "On hold"),
+        ("on-hold", "On hold"),
+        ("in progress", "In progress"),
+        ("진행중", "In progress"),
+        ("todo", "Not started"),
+        ("안함", "Not started"),
+        ("done", "Done"),
+        ("완료", "Done"),
+        ("cancel", "Canceled"),
+        ("취소", "Canceled"),
+        ("canceled", "Canceled"),
+    ],
+)
+async def test_typed_statuses_resolve_to_the_agendas_own_names(typed, expected):
+    from alliegent.integrations.discord_bot import resolve_status
+
+    _, bot = status_bot()
+    assert await resolve_status(bot, typed) == expected
+
+
+async def test_an_unknown_status_is_refused_with_the_options():
+    from alliegent.integrations.discord_bot import resolve_status
+
+    _, bot = status_bot()
+    with pytest.raises(ValueError, match="On hold"):
+        await resolve_status(bot, "Hodl")
+
+
+async def test_a_checkbox_agenda_only_takes_done_or_not():
+    from alliegent.integrations.discord_bot import resolve_status
+
+    schema = {"Name": {"type": "title"}, "Date": {"type": "date"},
+              "Status": {"type": "checkbox"}}
+    _, bot = status_bot(schema)
+    assert await resolve_status(bot, "done") == "Done"
+    assert await resolve_status(bot, "안함") == "Not started"
+    with pytest.raises(ValueError, match="checkbox"):
+        await resolve_status(bot, "in progress")
+    with pytest.raises(ValueError, match="Canceled"):
+        await resolve_status(bot, "취소")
+
+
+async def test_setting_a_status_writes_it_and_closes_by_its_group():
+    client, bot = status_bot()
+    await bot.agenda.set_status("p1", "In progress")
+    await bot.agenda.set_status("p2", "Canceled")
+    assert client.updated == [
+        ("p1", {"Status": {"status": {"name": "In progress"}}}),
+        ("p2", {"Status": {"status": {"name": "Canceled"}}}),
+    ]
+
+
+async def test_a_checkbox_status_ticks_only_for_closed():
+    schema = {"Name": {"type": "title"}, "Date": {"type": "date"},
+              "Status": {"type": "checkbox"}}
+    client, bot = status_bot(schema)
+    await bot.agenda.set_status("p1", "Done")
+    await bot.agenda.set_status("p2", "Not started")
+    assert client.updated == [
+        ("p1", {"Status": {"checkbox": True}}),
+        ("p2", {"Status": {"checkbox": False}}),
+    ]

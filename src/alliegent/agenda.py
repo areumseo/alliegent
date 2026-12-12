@@ -429,6 +429,17 @@ class AgendaService:
         payload = n.status_value(await self.status_type(), name, done=True)
         await self._client.update_page(page_id, {self.props.status: payload})
 
+    async def set_status(self, page_id: str, status: str) -> None:
+        """Set an exact status name, as offered by `status_names`.
+
+        Whether it counts as finished comes from the schema's Complete group,
+        so a checkbox agenda still ticks for Done and unticks for the rest.
+        """
+        payload = n.status_value(
+            await self.status_type(), status, done=status in await self.closed()
+        )
+        await self._client.update_page(page_id, {self.props.status: payload})
+
     async def set_time(self, page_id: str, day: date, at: time | None) -> None:
         """Move an item to a clock time, which is what moves it in the day.
 

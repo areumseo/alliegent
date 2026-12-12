@@ -505,6 +505,73 @@ async def status_filter(bot: AlliegentBot, text: str) -> tuple[set[str], str]:
     )
 
 
+# Words for the four statuses every agenda has in some form, mapped to the
+# role they play rather than a name: the names come from [agenda.status_values]
+# and the schema, so renaming one in Notion needs no change here.
+STATUS_WORDS = {
+    "todo": "todo",
+    "to do": "todo",
+    "not started": "todo",
+    "open": "todo",
+    "reopen": "todo",
+    "안함": "todo",
+    "시작전": "todo",
+    "시작 전": "todo",
+    "할일": "todo",
+    "할 일": "todo",
+    "in progress": "doing",
+    "inprogress": "doing",
+    "started": "doing",
+    "doing": "doing",
+    "진행": "doing",
+    "진행중": "doing",
+    "진행 중": "doing",
+    "done": "done",
+    "complete": "done",
+    "completed": "done",
+    "완료": "done",
+    "cancel": "canceled",
+    "canceled": "canceled",
+    "cancelled": "canceled",
+    "취소": "canceled",
+}
+
+
+async def resolve_status(bot: AlliegentBot, text: str) -> str:
+    """Match a typed status to one the agenda offers.
+
+    An exact name wins ("On hold"), then the common words for to do, in
+    progress, done and canceled, in English or Korean. Unknown names are
+    refused rather than created, as categories are: a typo would otherwise
+    become a status no filter ever finds.
+    """
+    names = await bot.agenda.status_names()
+    wanted = _normalise(text)
+    checkbox = await bot.agenda.status_type() == "checkbox"
+    values = bot.config.agenda.status_values
+    role = STATUS_WORDS.get(wanted)
+
+    if not checkbox:
+        for name in names:
+            if _normalise(name) == wanted:
+                return name
+    if role == "canceled":
+        canceled = await bot.agenda.canceled_status()
+        if canceled is None:
+            raise ValueError("The agenda's Status has no Canceled option.")
+        return canceled
+    if checkbox:
+        # A checkbox has two states, so only done and not done mean anything.
+        if role == "done" or wanted == _normalise(values["done"]):
+            return values["done"]
+        if role == "todo" or wanted == _normalise(values["todo"]):
+            return values["todo"]
+        raise ValueError("The agenda's Status is a checkbox: use `done` or `to do`.")
+    if role in ("todo", "doing", "done"):
+        return values[role]
+    raise ValueError(f"No status called {text!r}. Try: " + ", ".join(names))
+
+
 async def resolve_category(bot: AlliegentBot, text: str) -> str:
     """Match a typed category to one the database already has.
 
@@ -879,7 +946,7 @@ def _register(bot: AlliegentBot) -> None:
 
     @tree.command(
         name="change",
-        description="Change an item's day, time, category, priority, project or name",
+        description="Change an item's day, time, status, category, priority, project or name",
     )
     @app_commands.describe(
         numbers="Which items, by their listed number (3 or 3,5)",
@@ -889,6 +956,7 @@ def _register(bot: AlliegentBot) -> None:
         priority="New priority, or 'none' to clear it",
         project="Which project it belongs to, or 'none' to unlink it",
         name="New title. One item at a time, since it replaces the title outright",
+        status="New status, e.g. In progress, Not started, Canceled",
         frm="Which list they're on now: a day, or `overdue` (defaults to today)",
     )
     @app_commands.rename(frm="from")
@@ -901,13 +969,14 @@ def _register(bot: AlliegentBot) -> None:
         priority: str | None = None,
         project: str | None = None,
         name: str | None = None,
+        status: str | None = None,
         frm: str | None = None,
     ) -> None:
         await interaction.response.defer()
-        if not any((day, at, category, priority, project, name)):
+        if not any((day, at, category, priority, project, name, status)):
             await interaction.followup.send(
-                "⚠️ Say what to change: `day`, `at`, `category`, `priority`, `project` "
-                "or `name`."
+                "⚠️ Say what to change: `day`, `at`, `status`, `category`, `priority`, "
+                "`project` or `name`."
             )
             return
 
@@ -931,6 +1000,7 @@ def _register(bot: AlliegentBot) -> None:
             belongs_to = (
                 await resolve_project(bot, project) if project and not unlink else None
             )
+            new_status = await resolve_status(bot, status) if status else None
         except ValueError as exc:
             await interaction.followup.send(f"⚠️ {exc}")
             return
@@ -960,12 +1030,16 @@ def _register(bot: AlliegentBot) -> None:
                 )
             if name:
                 await bot.agenda.rename(item.id, name)
+            if new_status:
+                await bot.agenda.set_status(item.id, new_status)
 
         if name:
             changes.append(f"name → **{name}**")
         if target:
             changes.append(f"{reports.fmt_date(source) if source else 'its day'} → "
                            f"**{reports.fmt_date(target)}**")
+        if new_status:
+            changes.append(f"status → **{new_status}**")
         if at:
             changes.append(f"time → **{reports.fmt_time(clock) if clock else 'end of day'}**")
         if filed_as:
@@ -983,6 +1057,23 @@ def _register(bot: AlliegentBot) -> None:
     change_cmd.autocomplete("category")(_category_options)
     change_cmd.autocomplete("priority")(_priority_options)
     change_cmd.autocomplete("project")(_project_options)
+
+    @change_cmd.autocomplete("status")
+    async def _change_status_options(
+        interaction: discord.Interaction, current: str
+    ) -> list[app_commands.Choice[str]]:
+        """Every status, closed ones included: Canceled is a status to set."""
+        try:
+            names = await bot.agenda.status_names()
+        except Exception:
+            log.exception("status autocomplete failed")
+            names = []
+        typed = current.casefold()
+        return [
+            app_commands.Choice(name=n_, value=n_)
+            for n_ in names
+            if typed in n_.casefold()
+        ][:25]
 
     @tree.command(name="overdue", description="Show overdue, unfinished items")
     @app_commands.describe(
