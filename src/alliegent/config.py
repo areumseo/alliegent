@@ -261,6 +261,9 @@ class Schedule(BaseModel):
     asset_prompt_time: str = "09:00"
     # Evenings only matter on lesson days; the job stays silent otherwise.
     english_quiz: str = "20:30"
+    # On a day without a lesson, still send a short quiz of whatever reviews
+    # have come due. Off: reviews wait for the next lesson's quiz.
+    english_review_without_lesson: bool = False
     # The half-yearly bonus arrives at the end of September and March. On the
     # first of the following month it moves from Expected into Savings. Blank
     # the time to switch it off.
