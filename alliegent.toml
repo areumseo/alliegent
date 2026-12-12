@@ -22,8 +22,8 @@ asset_prompt_time = "09:00"
 # a snapshot dated on or after the 1st exists.
 plan_report_time = "09:00"
 english_quiz = "20:30"              # English: quiz on today's lesson plus due reviews
-# Also quiz on due reviews on days without a lesson. Off: those days stay silent.
-english_review_without_lesson = false
+# Also quiz on due reviews on days without a lesson (two questions or so). Off: those days stay silent.
+english_review_without_lesson = true
 # Nudge about today's unfinished items. One in the afternoon while the day
 # can still change, one at night to close it out. Silent when nothing is left.
 incomplete_alert = ["14:00", "19:30"]
