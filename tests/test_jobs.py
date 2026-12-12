@@ -280,6 +280,7 @@ def test_scheduler_registers_the_enabled_jobs():
         "project_open",
         "build_costs",
         "calendar_import",
+        "calendar_cleanup",
         "weekly_planning",
         "project_week",
         "weekly_review",

@@ -233,6 +233,10 @@ class Schedule(BaseModel):
     incomplete_alert: list[str] = Field(default_factory=lambda: ["14:00", "19:30"])
     weekly_planning_weekday: str = "sat"
     weekly_planning_time: str = "10:00"
+    # Rows copied from the calendar whose event has since gone, listed as
+    # cleanup candidates. Only listed: nothing changes until /cleanup N.
+    calendar_cleanup_weekday: str = "sat"
+    calendar_cleanup_time: str = "09:50"
     week_scaffold_weekday: str = "mon"
     # Empty disables the job. Off by default: nothing in the agenda repeats
     # weekly yet, so there is no template to copy from.
@@ -329,10 +333,17 @@ class CalendarImportConfig(BaseModel):
     # Every key ever imported, so a row deleted in Notion is not brought back
     # on the next run. data/ is gitignored and survives the updater's reset.
     imported_path: str = "data/calendar_imported.json"
+    # The last cleanup list shown, which `/cleanup N` picks from.
+    cleanup_path: str = "data/calendar_cleanup.json"
 
     @property
     def resolved_path(self) -> Path:
         path = Path(self.imported_path).expanduser()
+        return path if path.is_absolute() else REPO_ROOT / path
+
+    @property
+    def resolved_cleanup_path(self) -> Path:
+        path = Path(self.cleanup_path).expanduser()
         return path if path.is_absolute() else REPO_ROOT / path
 
 

@@ -608,6 +608,26 @@ class Jobs:
                     "agenda",
                 )
 
+    async def calendar_cleanup(self) -> str | None:
+        """List the calendar-copied rows whose event is gone, numbered, and
+        save the list for `/cleanup N`. Changes nothing in Notion."""
+        if self.calendar_range is None or not self.agenda.props.calendar_id:
+            return None
+        from .calendar_cleanup import cleanup_message, save_candidates, stale_rows, window
+
+        cfg = self.config.calendar_import
+        today = self.today()
+        first, days = window(today, cfg.days)
+        events = await self.calendar_range(first, days, self.config.tz)
+        candidates = await stale_rows(
+            self.agenda, events, first, first + timedelta(days=days - 1)
+        )
+        save_candidates(cfg.resolved_cleanup_path, candidates, today)
+        return cleanup_message(candidates)
+
+    async def run_calendar_cleanup(self) -> None:
+        await self._send(await self.calendar_cleanup(), "agenda")
+
     async def week_scaffold(self, *, commit: bool = True) -> str | None:
         """Copy last week's recurring items onto the coming week.
 
