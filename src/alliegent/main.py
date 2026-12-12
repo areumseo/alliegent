@@ -16,6 +16,8 @@ from .integrations.discord_bot import AlliegentBot
 from .integrations.notion import NotionClient
 from .karrot import ExpenseService, KarrotService
 from .mood import MoodStore
+from .ops import Ledger, instance
+from .ops import register as register_ops
 from .plans import PlanService
 from .retirement import RetirementService
 from .scheduler import build_scheduler
@@ -162,8 +164,16 @@ async def main() -> None:
     if mood is not None and config.mood.backup_dir and not secrets.mood_backup_key:
         log.error("MOOD_BACKUP_KEY not set — the weekly mood backup will not run")
 
+    try:
+        ledger: Ledger | None = Ledger(config.ops.resolved_path)
+    except Exception:
+        # /ops says so; the jobs themselves run either way.
+        log.exception("could not open the ops ledger at %s", config.ops.resolved_path)
+        ledger = None
+    log.info("instance %s", instance().label)
+
     def make_bot(enable_chat: bool) -> AlliegentBot:
-        return AlliegentBot(
+        made = AlliegentBot(
             config=config,
             agenda=agenda,
             projects=projects,
@@ -179,9 +189,14 @@ async def main() -> None:
             guild_id=secrets.discord_guild_id,
             enable_chat=enable_chat,
         )
+        # Looked up when /ops runs, since the scheduler is rebuilt below
+        # if the bot has to restart without chat.
+        register_ops(made, ledger, lambda: scheduler)
+        return made
 
+    scheduler = None
     bot = make_bot(enable_chat=True)
-    scheduler = build_scheduler(bot.jobs, config)
+    scheduler = build_scheduler(bot.jobs, config, ledger)
 
     try:
         try:
@@ -204,7 +219,7 @@ async def main() -> None:
             if scheduler.running:
                 scheduler.shutdown(wait=False)
             bot = make_bot(enable_chat=False)
-            scheduler = build_scheduler(bot.jobs, config)
+            scheduler = build_scheduler(bot.jobs, config, ledger)
             async with bot:
                 scheduler.start()
                 await bot.start(secrets.discord_bot_token)

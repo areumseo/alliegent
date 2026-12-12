@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 
 import httpx
 
-from . import reports
+from . import ops, reports
 from .agenda import AgendaService, Project, ProjectService
 from .config import Config, Secrets
 
@@ -66,12 +66,14 @@ class Jobs:
         self.english = english
         self.mood = mood
         self.config = config
-        self.notify = notify
+        # Counted, so the ops ledger can tell a run that sent something from
+        # one that stayed quiet -- the two look the same from outside.
+        self.notify = ops.counting(notify)
         self._anthropic_api_key = anthropic_api_key
         self._secrets = secrets
         # Posts to a project's forum thread, making it if need be, and returns
         # its id. Injected, like notify, so the job runs without Discord.
-        self._post_project = post_project
+        self._post_project = ops.counting(post_project) if post_project else None
         # Injectable so tests can pin a date instead of drifting with the
         # calendar; production leaves it as the configured timezone's today.
         self._clock = clock
@@ -581,6 +583,7 @@ class Jobs:
             await self._send(await self.calendar_import(), "agenda")
         except Exception as exc:
             log.exception("calendar import failed")
+            ops.note_failure(exc)
             if self._import_failed_on != self.today():
                 self._import_failed_on = self.today()
                 await self.notify(
