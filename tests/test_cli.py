@@ -66,3 +66,57 @@ def test_effective_config_calls_half_configured_english_out():
 def test_effective_config_names_duplicate_env_keys_without_values():
     out = effective_config(Config(), Secrets(), duplicates={"NOTION_TOKEN": 2})
     assert "NOTION_TOKEN appears 2 times" in out
+
+
+def _bootable(**extra):
+    return Secrets(
+        notion_token="t",
+        notion_agenda_db_id="a",
+        discord_bot_token="d",
+        discord_channel_id=1,
+        **extra,
+    )
+
+
+def test_effective_config_says_the_bot_will_start():
+    out = effective_config(Config(), _bootable(), duplicates={})
+    assert "ok — required settings and every enabled feature's channel are set" in out
+
+
+def test_effective_config_flags_a_missing_bot_token():
+    """main.py requires it alongside the Notion settings, so without it
+    nothing runs, however many features read on."""
+    secrets = Secrets(notion_token="t", notion_agenda_db_id="a", discord_channel_id=1)
+    out = effective_config(Config(), secrets, duplicates={})
+    assert "the bot will not start:" in out
+    assert "missing DISCORD_BOT_TOKEN" in out
+
+
+def test_effective_config_flags_a_missing_channel_for_an_enabled_feature():
+    secrets = Secrets(
+        notion_token="t",
+        notion_agenda_db_id="a",
+        discord_bot_token="d",
+        discord_agenda_channel_id=1,
+        notion_karrot_db_id="k",
+    )
+    out = effective_config(Config(), secrets, duplicates={})
+    assert "no channel for news" in out
+    assert "no channel for karrot" in out
+    # Review falls back to the agenda channel, so it is not flagged.
+    assert "no channel for review" not in out
+
+
+def test_effective_config_email_needs_the_smtp_login():
+    out = effective_config(
+        Config(), _bootable(ai_news_email_to="me@example.com"), duplicates={}
+    )
+    assert "off  ai news email — needs SMTP_USERNAME, SMTP_PASSWORD" in out
+    on = effective_config(
+        Config(),
+        _bootable(
+            ai_news_email_to="me@example.com", smtp_username="u", smtp_password="p"
+        ),
+        duplicates={},
+    )
+    assert "on   ai news email" in on
