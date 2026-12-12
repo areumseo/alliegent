@@ -35,6 +35,10 @@ def configure_logging() -> None:
     logging.getLogger("apscheduler").setLevel(logging.WARNING)
 
 
+# Settings the bot cannot start without, whatever else is configured.
+REQUIRED = ("notion_token", "notion_agenda_db_id", "discord_bot_token")
+
+
 def enabled_routes(secrets) -> list[str]:
     """The channels that must exist, given which features are configured."""
     routes = ["agenda", "review", "news"]
@@ -60,7 +64,7 @@ async def main() -> None:
             count,
         )
     secrets = get_secrets()
-    secrets.require("notion_token", "notion_agenda_db_id", "discord_bot_token")
+    secrets.require(*REQUIRED)
     # Resolve every route up front so a missing channel fails at boot rather
     # than silently swallowing a scheduled message days later -- but only for
     # features that are switched on. Requiring a channel for a feature with no
