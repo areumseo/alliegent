@@ -136,9 +136,12 @@ db_path = "data/mood.db"
 whisper_model = "mlx-community/whisper-large-v3-turbo"
 # Long entries and transcripts are cleared after this many days.
 raw_retention_days = 14
-# A folder on the external disk for the weekly encrypted backup. It must
-# exist; the bot never creates it. Blank switches backups off.
-backup_dir = ""
+# A folder for the weekly encrypted backup. It must exist; the bot never
+# creates it. Blank switches backups off. iCloud Drive (chosen 2026-12-12,
+# since the Mac mini is out of reach for plugging in a disk): only the
+# Fernet-encrypted files go there, and MOOD_BACKUP_KEY never leaves .env and
+# the password manager.
+backup_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/alliegent-backup"
 backup_keep = 8
 
 [karrot]
