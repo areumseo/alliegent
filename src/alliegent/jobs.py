@@ -394,7 +394,12 @@ class Jobs:
             await self.projects.sync(self.today(), self.agenda, code_days)
 
     async def run_english_quiz(self) -> None:
-        """Quiz on today's lessons, if there were any not quizzed yet.
+        """Quiz on today's lessons, with reviews that have come due mixed in.
+
+        Three questions from today's lesson and two reviews, each side topping
+        up the other. Without a lesson the evening stays silent unless
+        `english_review_without_lesson` is on, in which case the due reviews
+        go out on their own.
 
         Sent directly rather than through _send, because the quiz needs the id
         of the message it was posted as: answers are replies to it, and that
@@ -406,23 +411,42 @@ class Jobs:
 
         today = self.today()
         lessons = [lesson for lesson in await self.english.lessons_on(today) if not lesson.quizzed]
-        if not lessons:
+        reviews_alone = self.config.schedule.english_review_without_lesson
+        if not lessons and not reviews_alone:
             log.info("no new English lesson today; no quiz")
             return
-        expressions = await self.english.expressions_for({lesson.id for lesson in lessons})
-        questions = [e for e in expressions if e.context][: eng.QUIZ_SIZE]
+
+        new: list = []
+        if lessons:
+            expressions = await self.english.expressions_for({lesson.id for lesson in lessons})
+            new = [e for e in expressions if e.context]
+        history = await self.english.review_history()
+        if not lessons and any(a.asked == today for a in history):
+            log.info("english review already sent today")
+            return
+        due_ids = eng.due_for_review(history, today)[: eng.QUIZ_SIZE]
+        due = [e for e in await self.english.expressions_by_id(due_ids) if e.context]
+        from_lesson, from_reviews = eng.mix_questions(new, due)
+        questions = from_lesson + from_reviews
         if not questions:
-            await self.english.mark_quizzed([lesson.id for lesson in lessons])
-            log.info("today's lessons had nothing to quiz on")
+            if lessons:
+                await self.english.mark_quizzed([lesson.id for lesson in lessons])
+            log.info("nothing to quiz on today")
             return
 
         sent = await self.notify(
-            eng.quiz_message(questions, [lesson.topic for lesson in lessons]), "english"
+            eng.quiz_message(
+                questions, [lesson.topic for lesson in lessons], reviews=len(from_reviews)
+            ),
+            "english",
         )
         message_id = str(sent[0].id) if sent else ""
         await self.english.record_questions(today, questions, message_id)
-        await self.english.mark_quizzed([lesson.id for lesson in lessons])
-        log.info("sent english quiz (%d questions)", len(questions))
+        if lessons:
+            await self.english.mark_quizzed([lesson.id for lesson in lessons])
+        log.info(
+            "sent english quiz (%d new, %d review)", len(from_lesson), len(from_reviews)
+        )
 
     async def run_mood_checkin(self) -> None:
         """The day's one question in #mood, unless the day is already answered

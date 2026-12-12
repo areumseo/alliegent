@@ -8,7 +8,7 @@ Notion, because a test that spends money on every run stops being run.
 from __future__ import annotations
 
 import io
-from datetime import date
+from datetime import date, timedelta
 
 from alliegent import english as E
 from alliegent.config import Config
@@ -293,3 +293,148 @@ def test_a_pdf_or_notes_are_a_lesson():
     assert E.Material(pdf_texts=["notes"]).has_lesson
     assert E.Material(text="what we covered").has_lesson
     assert E.Material(images=[("image/png", b"x")]).has_lesson
+
+
+# -- spaced repetition -------------------------------------------------------
+
+
+def attempt(day, result, expression_id="X1"):
+    return E.Attempt(expression_id, date.fromisoformat(day), result)
+
+
+def test_a_phrase_never_asked_has_no_review_date():
+    assert E.next_due([]) is None
+
+
+def test_correct_answers_space_reviews_out_1_3_7_21_days():
+    history = []
+    expected = []
+    day = DAY
+    for gap in (1, 3, 7, 21, 21):
+        history.append(E.Attempt("X1", day, "Correct"))
+        expected.append(day + timedelta(days=gap))
+        assert E.next_due(history) == expected[-1]
+        day = expected[-1]
+
+
+def test_a_miss_starts_the_phrase_over():
+    history = [
+        attempt("2026-09-15", "Correct"),
+        attempt("2026-09-16", "Correct"),
+        attempt("2026-09-19", "Missed"),
+    ]
+    assert E.next_due(history) == date(2026, 9, 20)
+
+
+def test_close_holds_the_interval_rather_than_growing_it():
+    history = [attempt("2026-09-15", "Correct"), attempt("2026-09-16", "Correct"),
+               attempt("2026-09-19", "Close")]
+    assert E.next_due(history) == date(2026, 9, 22)
+
+
+def test_an_unanswered_quiz_neither_resets_nor_advances():
+    graded = [attempt("2026-09-15", "Correct"), attempt("2026-09-16", "Correct")]
+    assert E.next_due([*graded, attempt("2026-09-19", "Pending")]) == E.next_due(graded)
+
+
+def test_a_phrase_only_ever_left_unanswered_comes_back_the_next_day():
+    assert E.next_due([attempt("2026-09-15", "Pending")]) == date(2026, 9, 16)
+
+
+def test_due_reviews_come_most_overdue_first_and_skip_todays():
+    history = [
+        attempt("2026-09-10", "Missed", "A"),   # due 09-11
+        attempt("2026-09-13", "Missed", "B"),   # due 09-14
+        attempt("2026-09-14", "Missed", "C"),   # due 09-15, today
+        attempt("2026-09-15", "Correct", "D"),  # asked today
+        attempt("2026-09-14", "Correct", "E"),  # due 09-15 ... asked again today
+        attempt("2026-09-15", "Pending", "E"),
+        attempt("2026-09-14", "Correct", "F"),
+        attempt("2026-09-15", "Correct", "F"),  # streak 2 -> due 09-18
+    ]
+    assert E.due_for_review(history, DAY) == ["A", "B", "C"]
+
+
+def expr(pid):
+    return E.Expression(pid, pid, "", f"situation {pid}", "", "")
+
+
+def test_a_quiz_is_three_from_the_lesson_and_two_reviews():
+    lesson = [expr(f"L{i}") for i in range(6)]
+    reviews = [expr(f"R{i}") for i in range(4)]
+    new, old = E.mix_questions(lesson, reviews)
+    assert [e.id for e in new] == ["L0", "L1", "L2"]
+    assert [e.id for e in old] == ["R0", "R1"]
+
+
+def test_a_short_side_is_topped_up_from_the_other():
+    new, old = E.mix_questions([expr("L0")], [expr(f"R{i}") for i in range(6)])
+    assert len(new) == 1 and len(old) == 4
+    new, old = E.mix_questions([expr(f"L{i}") for i in range(6)], [])
+    assert len(new) == 5 and old == []
+
+
+def review_page(pid, expression_id, asked, result):
+    return {
+        "object": "page", "id": pid, "url": "", "in_trash": False,
+        "created_time": f"{asked}T11:30:00.000Z",
+        "properties": {
+            "Prompt": {"type": "title", "title": [{"plain_text": "q", "type": "text"}]},
+            "Expression": {"type": "relation", "relation": [{"id": expression_id}]},
+            "Asked At": {"type": "date", "date": {"start": asked}},
+            "Result": {"type": "select", "select": {"name": result}},
+            "Quiz Message": {"type": "rich_text", "rich_text": []},
+        },
+    }
+
+
+def review_setup(lessons, expressions, reviews, *, alone=False):
+    client, jobs, sent = quiz_setup(lessons, expressions)
+    client.pages["ds_reviews"] = reviews
+    jobs.config.schedule.english_review_without_lesson = alone
+    return client, jobs, sent
+
+
+async def test_due_reviews_join_tonights_lesson_quiz_marked_as_reviews():
+    lesson = [expression_page(f"N{i}", "L1", f"new {i}", f"new situation {i}") for i in range(4)]
+    old = [expression_page(f"O{i}", "L0", f"old {i}", f"old situation {i}") for i in range(3)]
+    reviews = [review_page(f"R{i}", f"O{i}", "2026-09-14", "Missed") for i in range(3)]
+    client, jobs, sent = review_setup(
+        [lesson_page("L1", "2026-09-15", "Plans")], lesson + old, reviews
+    )
+    await jobs.run_english_quiz()
+    message = sent[0][0]
+    assert "new situation 2" in message and "new situation 3" not in message
+    assert "**4.** 🔁 old situation 0" in message
+    assert "**5.** 🔁 old situation 1" in message
+    asked = [props["Expression"]["relation"][0]["id"] for _, props in client.created]
+    assert asked == ["N0", "N1", "N2", "O0", "O1"]
+
+
+async def test_a_day_without_a_lesson_stays_silent_by_default_even_with_reviews_due():
+    old = [expression_page("O1", "L0", "old", "old situation")]
+    _, jobs, sent = review_setup([], old, [review_page("R1", "O1", "2026-09-14", "Missed")])
+    await jobs.run_english_quiz()
+    assert sent == []
+
+
+async def test_reviews_alone_go_out_on_a_lesson_free_day_when_switched_on():
+    old = [expression_page("O1", "L0", "old", "old situation")]
+    client, jobs, sent = review_setup(
+        [], old, [review_page("R1", "O1", "2026-09-14", "Missed")], alone=True
+    )
+    await jobs.run_english_quiz()
+    assert "Evening quiz — Review" in sent[0][0]
+    assert "🔁 old situation" in sent[0][0]
+    assert client.updated == []  # no lesson to mark quizzed
+
+
+async def test_a_review_only_quiz_is_not_sent_twice_in_a_day():
+    old = [expression_page("O1", "L0", "old", "old situation")]
+    reviews = [
+        review_page("R1", "O1", "2026-09-14", "Missed"),
+        review_page("R2", "O1", "2026-09-15", "Pending"),
+    ]
+    _, jobs, sent = review_setup([], old, reviews, alone=True)
+    await jobs.run_english_quiz()
+    assert sent == []
