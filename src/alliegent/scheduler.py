@@ -42,6 +42,7 @@ JOB_CHANNELS = {
     "project_open": "build",
     "build_costs": "build",
     "calendar_import": "agenda",
+    "calendar_cleanup": "agenda",
     "mood_checkin": "mood",
     "mood_week": "mood",
     "mood_cleanup": "mood",
@@ -242,6 +243,12 @@ def build_scheduler(
         jobs.run_weekly_planning,
         time=sched.weekly_planning_time,
         day_of_week=sched.weekly_planning_weekday,
+    )
+    add(
+        "calendar_cleanup",
+        jobs.run_calendar_cleanup,
+        time=sched.calendar_cleanup_time,
+        day_of_week=sched.calendar_cleanup_weekday,
     )
     add(
         "week_scaffold",

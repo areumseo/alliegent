@@ -14,7 +14,7 @@ The Discord bot and the job scheduler share a single asyncio loop, so the whole 
 | Weekly planning | Sat 10:00 | Prompts you to plan the coming week, showing what's in it, which days are empty, and what's carrying over |
 | Week scaffolding | *off* | Copies last week's `Recurring` items onto the coming week. Disabled until something actually repeats |
 | Project week | Sun 20:00 | Every open project's last seven days in the `#build` Overview post — done, last active, next — with the stalled ones flagged under the table. Silent unless `NOTION_PROJECTS_DB_ID` is set |
-| English quiz | 20:30 daily | Five questions on today's lesson, answered by replying. Silent on days without a lesson |
+| English quiz | 20:30 daily | Five questions, answered by replying: three on today's lesson and two earlier phrases that are due for review. On days without a lesson, only the due reviews, if any |
 | Bonus rollover | 1 Apr and 1 Oct, 09:00 | Moves the half-yearly bonus from Expected into Savings once it has been paid |
 | ESPP rollover | Day after each purchase date, 09:00 | Moves ESPP contributions into Vested once they have become shares |
 | Asset prompt | Mon 09:00 | Asks for this week's balances, carrying last week's figures to edit |
@@ -42,6 +42,7 @@ The evening alert stays silent when there is nothing pending. A daily "all clear
 | `/add <task> [when] [at] [category] [priority] [project] [cal]` | Add an item, optionally at a time. `category` is offered from the database's own options; left out, it is inferred from how the same activity was filed before. `priority` is optional and offered from the Priority column's options (High / Medium / Low suggested). `project` is offered from the open projects, and linking is what makes a project's next action and last activity readable at all. `when` accepts `오늘` / `내일` / `모레`, `today` / `tomorrow` / `tmr` (any capitalisation), `2026-08-15`, `08-15`, or `08/15`; defaults to today. `cal` also puts it in the calendar, and is off unless you ask |
 | `/done <numbers> [when]` | Complete items by their listed number — one or several (`3` or `3,5`). `when` picks the day, or `overdue` for the backlog; defaults to today |
 | `/delete <numbers> [when]` | Move items to Notion's trash by number — recoverable there. Takes `when` the same way, `overdue` included |
+| `/cleanup [numbers] [cancel\|delete]` | Agenda rows copied from the calendar whose event is gone (moved to another day or cancelled). Without numbers, lists them; with numbers, marks those Canceled (default) or moves them to the trash. The list also comes every Saturday at 09:50, and is only a suggestion: nothing changes until you pick |
 | `/change <numbers> [day] [at] [category] [priority] [project] [name] [from]` | Change what an item is or when it is — any combination of day, time, category, priority, project and title in one edit. The time is what orders an item within its day; priority never reorders it, so the numbers stay put. `at`, `priority` and `project` take `none` to clear the value; `name` takes one item at a time. `from` picks the list the numbers came off, `overdue` included |
 | `/overdue` | Overdue, unfinished items — numbered, so they can be cleared |
 | `/build summary` · `open` · `costs [month]` · `tools` · `spend <tool> <amount> [month] [note]` · `log <project>` · `status <project> <status>` | The last seven days of every open project; what is open in each; the cost report for a month (last month by default); the tools as they stand, a month each; a usage charge recorded in Build Spend; one project's day so far, as tonight's post will say it; set a project's status in Notion (a Done one can be reopened). Typed inside a project's forum post, they answer in that post |
@@ -308,7 +309,11 @@ Cost is kept down deliberately. PDF text is extracted on the server with `pypdf`
 
 Answers are read as a **reply to the quiz message**, which is how they are told apart from new lesson material posted while a quiz is open. Numbered lines land on their numbers, plain lines fill in order, and a skipped number stays empty rather than shifting every later answer onto the wrong question.
 
-Spaced repetition, the pre-lesson review and the monthly mistake report are the second phase; the Reviews database records every result from the start so they will have history to work from.
+**Earlier phrases come back on a schedule.** Each evening the Reviews history is read and every phrase gets a next date by a fixed rule, with no model involved: 1 day after it was asked, then 3, 7 and 21 days for each Correct answer in a row. A Missed answer starts it over at 1 day; Close keeps the current gap without growing it. A quiz left unanswered changes nothing. The quiz is three questions from today's lesson and two due reviews, most overdue first, each side topping up the other when it runs short; reviews are marked 🔁. The schedule is recomputed rather than stored, so editing a result in Notion moves the phrase too.
+
+On days without a lesson a short review-only quiz of up to two due phrases goes out, and nothing at all otherwise. `english_review_without_lesson = false` under `[schedule]` makes those days silent again, leaving due reviews for the next lesson's quiz.
+
+The pre-lesson review and the monthly mistake report are still to come.
 
 ## Mood check-in
 

@@ -410,6 +410,25 @@ class AgendaService:
         )
         await self._client.update_page(page_id, {self.props.status: payload})
 
+    async def canceled_status(self) -> str | None:
+        """The status that closes an item without it being done: a closed
+        status other than Done, preferring one named like "Canceled". None
+        when there is none -- a checkbox has no third state."""
+        if await self.status_type() == "checkbox":
+            return None
+        done = self._cfg.agenda.status_values["done"].casefold()
+        others = sorted(s for s in await self.closed() if s.casefold() != done)
+        if not others:
+            return None
+        return next((s for s in others if s.casefold().startswith("cancel")), others[0])
+
+    async def set_canceled(self, page_id: str) -> None:
+        name = await self.canceled_status()
+        if name is None:
+            raise ValueError("The agenda's Status has no Canceled option.")
+        payload = n.status_value(await self.status_type(), name, done=True)
+        await self._client.update_page(page_id, {self.props.status: payload})
+
     async def set_time(self, page_id: str, day: date, at: time | None) -> None:
         """Move an item to a clock time, which is what moves it in the day.
 

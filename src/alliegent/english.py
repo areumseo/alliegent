@@ -34,7 +34,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, timedelta
 
 import httpx
 
@@ -47,6 +47,12 @@ log = logging.getLogger(__name__)
 MODEL = "claude-sonnet-5"
 TIMEOUT_SECONDS = 5 * 60
 QUIZ_SIZE = 5
+# Of the five, how many come from today's lesson; the rest are reviews that
+# have come due. Either side fills in for the other when it runs short.
+LESSON_SHARE = 3
+# Days until an expression is asked again, by how many times in a row it has
+# been answered Correct. A miss starts it over; Close holds it where it is.
+REVIEW_INTERVALS = (1, 3, 7, 21)
 
 ERROR_TYPES = (
     "Grammar",
@@ -181,6 +187,15 @@ class Review:
     expression_id: str | None
     result: str | None
     quiz_message: str
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """One time an expression was asked, read back from the Reviews database."""
+
+    expression_id: str
+    asked: date
+    result: str  # Correct, Close, Missed, or Pending while unanswered
 
 
 @dataclass(frozen=True)
@@ -446,7 +461,91 @@ def split_answers(text: str, count: int) -> list[str]:
     return answers
 
 
+# -- spaced repetition -------------------------------------------------------
+#
+# The schedule is worked out from the Reviews history every evening rather
+# than stored. A rule anyone can check by looking at the rows beats a due date
+# that a missed run or a hand edit could leave wrong, and at two lessons a week
+# reading the whole history is cheap. No model is involved.
+
+
+def next_due(attempts: list[Attempt]) -> date | None:
+    """When an expression should be asked again, or None if it never was.
+
+    Only graded answers move it along. An unanswered quiz says nothing about
+    whether the phrase was remembered, so it neither resets nor advances; an
+    expression that has only ever gone unanswered comes back a day after it
+    was first asked, as if it had been missed.
+    """
+    if not attempts:
+        return None
+    graded = sorted(
+        (a for a in attempts if a.result in RESULTS), key=lambda a: a.asked
+    )
+    if not graded:
+        first = min(a.asked for a in attempts)
+        return first + timedelta(days=REVIEW_INTERVALS[0])
+    streak = 0
+    for attempt in graded:
+        if attempt.result == "Correct":
+            streak += 1
+        elif attempt.result == "Missed":
+            streak = 0
+        # Close: understandable but not quite it, so not yet earned a longer gap.
+    step = min(max(streak - 1, 0), len(REVIEW_INTERVALS) - 1)
+    return graded[-1].asked + timedelta(days=REVIEW_INTERVALS[step])
+
+
+def due_for_review(attempts: list[Attempt], today: date) -> list[str]:
+    """Expression ids due on or before today, most overdue first.
+
+    Anything already asked today is left out, so a quiz sent again after a
+    restart cannot ask the same review twice.
+    """
+    by_expression: dict[str, list[Attempt]] = {}
+    for attempt in attempts:
+        by_expression.setdefault(attempt.expression_id, []).append(attempt)
+    due = []
+    for expression_id, rows in by_expression.items():
+        if any(a.asked == today for a in rows):
+            continue
+        when = next_due(rows)
+        if when is not None and when <= today:
+            due.append((when, expression_id))
+    due.sort()
+    return [expression_id for _, expression_id in due]
+
+
+def mix_questions(
+    lesson: list[Expression],
+    reviews: list[Expression],
+    *,
+    size: int = QUIZ_SIZE,
+    lesson_share: int = LESSON_SHARE,
+) -> tuple[list[Expression], list[Expression]]:
+    """Today's lesson questions and review questions for one quiz.
+
+    Three and two by default; a short side is topped up from the other, so a
+    lesson with only one expression still makes a five-question quiz when
+    reviews are waiting, and a day with nothing due is all lesson as before.
+    """
+    from_lesson = lesson[: max(lesson_share, size - len(reviews))]
+    from_reviews = reviews[: size - len(from_lesson)]
+    return from_lesson, from_reviews
+
+
 # -- storage -----------------------------------------------------------------
+
+
+def _expression(page: dict) -> Expression:
+    return Expression(
+        id=page["id"],
+        phrase=n.read_title(page, "Phrase"),
+        meaning_ko=n.read_text(page, "Meaning (KO)"),
+        context=n.read_text(page, "Context"),
+        my_attempt=n.read_text(page, "My Attempt"),
+        tutor_version=n.read_text(page, "Tutor Version"),
+    )
 
 
 class EnglishService:
@@ -544,16 +643,7 @@ class EnglishService:
         async for page in self._client.query(ds):
             if not lesson_ids.intersection(n.read_relation_ids(page, "Lesson")):
                 continue
-            out.append(
-                Expression(
-                    id=page["id"],
-                    phrase=n.read_title(page, "Phrase"),
-                    meaning_ko=n.read_text(page, "Meaning (KO)"),
-                    context=n.read_text(page, "Context"),
-                    my_attempt=n.read_text(page, "My Attempt"),
-                    tutor_version=n.read_text(page, "Tutor Version"),
-                )
-            )
+            out.append(_expression(page))
         return out
 
     async def mark_quizzed(self, lesson_ids: list[str]) -> None:
@@ -609,18 +699,39 @@ class EnglishService:
             },
         )
 
+    async def review_history(self) -> list[Attempt]:
+        """Every question ever asked, for working out what is due."""
+        ds = await self._source("reviews")
+        out = []
+        async for page in self._client.query(ds):
+            related = n.read_relation_ids(page, "Expression")
+            asked = n.read_date(page, "Asked At")
+            if not related or asked is None:
+                continue
+            out.append(
+                Attempt(
+                    expression_id=related[0],
+                    asked=asked,
+                    result=n.read_select(page, "Result") or "Pending",
+                )
+            )
+        return out
+
+    async def expressions_by_id(self, ids: list[str]) -> list[Expression]:
+        """The expressions named, in the order named; missing ones are skipped."""
+        wanted = set(ids)
+        found: dict[str, Expression] = {}
+        ds = await self._source("expressions")
+        async for page in self._client.query(ds):
+            if page["id"] in wanted:
+                found[page["id"]] = _expression(page)
+        return [found[i] for i in ids if i in found]
+
     async def expression(self, expression_id: str) -> Expression | None:
         ds = await self._source("expressions")
         async for page in self._client.query(ds):
             if page["id"] == expression_id:
-                return Expression(
-                    id=page["id"],
-                    phrase=n.read_title(page, "Phrase"),
-                    meaning_ko=n.read_text(page, "Meaning (KO)"),
-                    context=n.read_text(page, "Context"),
-                    my_attempt=n.read_text(page, "My Attempt"),
-                    tutor_version=n.read_text(page, "Tutor Version"),
-                )
+                return _expression(page)
         return None
 
 
@@ -638,10 +749,20 @@ def saved_message(topic: str, expressions: int, mistakes: int, sources: list[str
     )
 
 
-def quiz_message(questions: list[Expression], topics: list[str]) -> str:
-    out = [f"🇬🇧 **Evening quiz — {' · '.join(topics)}**", "", "What would you say?", ""]
+def quiz_message(
+    questions: list[Expression], topics: list[str], *, reviews: int = 0
+) -> str:
+    """The quiz post. The last `reviews` questions are from earlier lessons
+    and are marked 🔁, so a phrase that is not from today does not read as a
+    mistake in the extraction."""
+    title = " · ".join(topics) if topics else "Review"
+    out = [f"🇬🇧 **Evening quiz — {title}**", "", "What would you say?", ""]
+    first_review = len(questions) - reviews
     for i, expression in enumerate(questions, start=1):
-        out.append(f"**{i}.** {expression.context or expression.meaning_ko}")
+        mark = " 🔁" if i > first_review else ""
+        out.append(f"**{i}.**{mark} {expression.context or expression.meaning_ko}")
+    if reviews:
+        out += ["", "_🔁 from an earlier lesson._"]
     out += ["", "_Reply to this message with your answers, one per line._"]
     return "\n".join(out)
 

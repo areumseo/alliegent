@@ -21,7 +21,9 @@ asset_prompt_time = "09:00"
 # Month end against the plan. Checked daily, reported once: on the first day
 # a snapshot dated on or after the 1st exists.
 plan_report_time = "09:00"
-english_quiz = "20:30"              # English: quiz on today's lesson, if any
+english_quiz = "20:30"              # English: quiz on today's lesson plus due reviews
+# Also quiz on due reviews on days without a lesson (two questions or so). Off: those days stay silent.
+english_review_without_lesson = true
 # Nudge about today's unfinished items. One in the afternoon while the day
 # can still change, one at night to close it out. Silent when nothing is left.
 incomplete_alert = ["14:00", "19:30"]
@@ -29,6 +31,10 @@ incomplete_alert = ["14:00", "19:30"]
 # Prompt to plan the coming week, with what is already in it.
 weekly_planning_weekday = "sat"
 weekly_planning_time = "10:00"
+# Agenda rows copied from the calendar whose event is gone (moved to another
+# day, cancelled), listed for /cleanup. Nothing is changed by the list itself.
+calendar_cleanup_weekday = "sat"
+calendar_cleanup_time = "09:50"
 
 # Copies last week's Recurring rows onto the coming week. An empty time
 # disables a job; this one is off because nothing repeats weekly yet. Tick
@@ -158,6 +164,9 @@ days = 14
 include_all_day = false
 # Every key ever imported, so a row deleted in Notion is not brought back.
 imported_path = "data/calendar_imported.json"
+# The last cleanup list shown (Saturday's, or /cleanup's), which /cleanup N
+# picks from, so acting on one number does not renumber the rest.
+cleanup_path = "data/calendar_cleanup.json"
 
 [ops]
 # The job ledger behind /ops and `cli ops`: one row per scheduled run
