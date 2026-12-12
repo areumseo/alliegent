@@ -7,6 +7,7 @@ can be checked before letting the scheduler loose:
     uv run python -m alliegent.cli scaffold          # preview only
     uv run python -m alliegent.cli scaffold --commit # actually create rows
     uv run python -m alliegent.cli feeds             # what each news feed returns
+    uv run python -m alliegent.cli config            # effective config, secrets redacted
     uv run python -m alliegent.cli plan              # last month against its plan
     uv run python -m alliegent.cli projectlog        # each project's day, as posted at 22:00
 
@@ -22,7 +23,7 @@ import asyncio
 import logging
 
 from .agenda import AgendaService, ProjectService
-from .config import get_config, get_secrets
+from .config import DEFAULT_TOML, duplicate_env_keys, get_config, get_secrets
 from .integrations.notion import NotionClient, NotionError
 from .jobs import Jobs
 
@@ -44,7 +45,7 @@ JOBS = (
 
 # Diagnostics rather than jobs: they report on the setup instead of producing
 # a message, so they have nothing to post and no channel to post it to.
-CHECKS = ("feeds", "calendars")
+CHECKS = ("feeds", "calendars", "config")
 
 # Which channel each job posts to, mirroring jobs.py.
 JOB_CHANNEL = {
@@ -62,6 +63,158 @@ JOB_CHANNEL = {
     "buildtools": "build",
     "calendarimport": "agenda",
 }
+
+
+def _render_value(value: object) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return f'"{value}"' if value else '""  # blank: off / unset'
+    if isinstance(value, list):
+        return "[" + ", ".join(_render_value(item) for item in value) + "]"
+    return str(value)
+
+
+def _render_config(values: dict, prefix: str = "") -> list[str]:
+    """The merged config as dotted keys, so a default that lives only in
+    config.py is printed beside the values alliegent.toml actually sets.
+    Walking the model dump rather than a hand-kept list is the point: a new
+    setting shows up here without anyone remembering to add it."""
+    lines = []
+    for key, value in values.items():
+        path = f"{prefix}{key}"
+        if isinstance(value, dict):
+            lines.extend(_render_config(value, f"{path}."))
+        else:
+            lines.append(f"{path} = {_render_value(value)}")
+    return lines
+
+
+def _feature_lines(config, secrets) -> list[str]:
+    """Which features the current settings switch on, and why the rest are
+    off. Mirrors the wiring in main.py, where a feature is on exactly when
+    its database (or channel, or key) is configured."""
+
+    def on_off(name: str, on: bool, reason: str) -> str:
+        return f"  {'on ' if on else 'off'}  {name}" + ("" if on else f" — {reason}")
+
+    lines = [
+        on_off(
+            "agenda",
+            bool(secrets.notion_token and secrets.notion_agenda_db_id),
+            "needs NOTION_TOKEN and NOTION_AGENDA_DB_ID",
+        ),
+        on_off("projects", bool(secrets.notion_projects_db_id),
+               "needs NOTION_PROJECTS_DB_ID"),
+        on_off("karrot", bool(secrets.notion_karrot_db_id),
+               "needs NOTION_KARROT_DB_ID"),
+        on_off(
+            "karrot expenses (net revenue)",
+            bool(secrets.notion_karrot_db_id and secrets.notion_karrot_expenses_db_id),
+            "needs NOTION_KARROT_EXPENSES_DB_ID; without it revenue is gross",
+        ),
+        on_off("assets", bool(secrets.notion_assets_db_id),
+               "needs NOTION_ASSETS_DB_ID"),
+        on_off(
+            "plans",
+            bool(secrets.notion_assets_db_id and secrets.notion_plans_db_id),
+            "needs NOTION_ASSETS_DB_ID and NOTION_PLANS_DB_ID",
+        ),
+        on_off(
+            "retirement",
+            bool(secrets.notion_assets_db_id and secrets.notion_retirement_db_id),
+            "needs NOTION_ASSETS_DB_ID and NOTION_RETIREMENT_DB_ID",
+        ),
+        on_off("build costs", bool(secrets.notion_build_tools_db_id),
+               "needs NOTION_BUILD_TOOLS_DB_ID"),
+        on_off(
+            "build spend (actual usage charges)",
+            bool(secrets.notion_build_tools_db_id and secrets.notion_build_spend_db_id),
+            "needs NOTION_BUILD_SPEND_DB_ID; without it usage is estimated",
+        ),
+    ]
+
+    english_needs = {
+        "NOTION_ENGLISH_EXPRESSIONS_DB_ID": secrets.notion_english_expressions_db_id,
+        "NOTION_ENGLISH_MISTAKES_DB_ID": secrets.notion_english_mistakes_db_id,
+        "NOTION_ENGLISH_REVIEWS_DB_ID": secrets.notion_english_reviews_db_id,
+        "DISCORD_ENGLISH_CHANNEL_ID": secrets.discord_english_channel_id,
+    }
+    if not secrets.notion_english_lessons_db_id:
+        lines.append(on_off("english", False, "needs NOTION_ENGLISH_LESSONS_DB_ID"))
+    else:
+        missing = [name for name, value in english_needs.items() if not value]
+        # main.py refuses to start in this state, so say so rather than
+        # calling a half-configured feature on.
+        lines.append(
+            on_off("english", not missing,
+                   "incomplete, the bot will not start: missing " + ", ".join(missing))
+        )
+
+    lines.append(on_off("mood", bool(secrets.discord_mood_channel_id),
+                        "needs DISCORD_MOOD_CHANNEL_ID"))
+    if secrets.discord_mood_channel_id:
+        lines.append(on_off(
+            "mood backup",
+            bool(config.mood.backup_dir and secrets.mood_backup_key),
+            "needs [mood] backup_dir and MOOD_BACKUP_KEY",
+        ))
+    lines.append(on_off("ai news + mention chat", bool(secrets.anthropic_api_key),
+                        "needs ANTHROPIC_API_KEY"))
+    lines.append(on_off("ai news email", bool(secrets.ai_news_email_to),
+                        "needs AI_NEWS_EMAIL_TO"))
+    lines.append(on_off("anthropic usage (live)", bool(secrets.anthropic_admin_key),
+                        "needs ANTHROPIC_ADMIN_KEY"))
+    lines.append(on_off("github private repos", bool(secrets.github_token),
+                        "needs GITHUB_TOKEN; public repos work without it"))
+
+    caldav = bool(secrets.icloud_username and secrets.icloud_app_password)
+    lines.append(on_off(
+        "calendar read",
+        caldav or bool(secrets.calendar_ics_urls),
+        "needs ICLOUD_USERNAME + ICLOUD_APP_PASSWORD, or CALENDAR_ICS_URLS",
+    ))
+    lines.append(on_off("calendar write", bool(secrets.icloud_write_calendar),
+                        "needs ICLOUD_WRITE_CALENDAR"))
+    import_reason = (
+        "calendar_import.every_minutes is 0" if config.calendar_import.every_minutes <= 0
+        else "agenda.props.calendar_id is blank" if not config.agenda.props.calendar_id
+        else "needs CalDAV (an ICS feed is not synced from)"
+    )
+    lines.append(on_off(
+        "calendar import",
+        config.calendar_import.every_minutes > 0
+        and bool(config.agenda.props.calendar_id)
+        and caldav,
+        import_reason,
+    ))
+    return lines
+
+
+def effective_config(config, secrets, duplicates: dict | None = None) -> str:
+    """What will actually run: alliegent.toml merged over the model defaults,
+    which features that switches on, and which secrets are present.
+
+    Secret values are never printed, only whether each is set — this output
+    is meant to be pasted into a chat or an issue when asking why something
+    is off, so it has to be safe to share as-is."""
+    source = (
+        f"{DEFAULT_TOML.name} merged over the defaults in config.py"
+        if DEFAULT_TOML.exists()
+        else f"no {DEFAULT_TOML.name}; model defaults only"
+    )
+    lines = [f"Effective config ({source})", ""]
+    lines.extend(_render_config(config.model_dump()))
+    lines.extend(["", "Features"])
+    lines.extend(_feature_lines(config, secrets))
+    lines.extend(["", "Secrets (presence only, values never shown)"])
+    for name in type(secrets).model_fields:
+        lines.append(f"  {name.upper()} = {'set' if getattr(secrets, name) else '(unset)'}")
+    duplicates = duplicate_env_keys() if duplicates is None else duplicates
+    if duplicates:
+        lines.extend(["", "⚠️ Duplicate keys in .env (the last one wins):"])
+        lines.extend(f"  {key} appears {count} times" for key, count in duplicates.items())
+    return "\n".join(lines)
 
 
 async def send_to_discord(secrets, kind: str, message: str) -> None:
@@ -198,6 +351,11 @@ async def _run(name: str, commit: bool, send: bool) -> int:
         return await check_feeds(config)
     if name == "calendars":
         return await check_calendars(config)
+    if name == "config":
+        # No Notion token required: this is the command for finding out
+        # which settings are missing, so it must run when they are.
+        print(effective_config(config, get_secrets()))
+        return 0
 
     secrets = get_secrets()
     secrets.require("notion_token", "notion_agenda_db_id")

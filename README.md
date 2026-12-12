@@ -552,7 +552,18 @@ Both groups are read from the schema at runtime, and each is found by which grou
 ## Configuration
 
 - `.env` — secrets only. Never committed; this repo is public.
-- `alliegent.toml` — schedule times, Notion property name mappings, staleness threshold. Safe to commit.
+- `alliegent.toml` — schedule times, Notion property name mappings, staleness threshold. Safe to commit. It lists every setting the model has; a test fails if the two drift apart.
+
+To see what will actually run — the file merged over the defaults in
+`config.py`, which features that switches on and why the rest are off, and
+which secrets are present (never their values):
+
+```bash
+uv run python -m alliegent.cli config
+```
+
+That output is safe to paste into a chat or an issue when asking why
+something is off.
 
 ## Notes on the Notion API
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from alliegent.cli import CHECKS, JOB_CHANNEL, JOBS
+from alliegent.cli import CHECKS, JOB_CHANNEL, JOBS, effective_config
+from alliegent.config import Config, Secrets
 
 
 def test_every_job_has_a_channel_route():
@@ -19,3 +20,49 @@ def test_routes_match_the_scheduled_jobs():
     assert JOB_CHANNEL["projectweek"] == "build"
     assert JOB_CHANNEL["review"] == "review"
     assert JOB_CHANNEL["brief"] == "agenda"
+
+
+def test_effective_config_shows_defaults_the_toml_does_not_set():
+    """The point of the command: a setting that lives only as a model
+    default still shows the value that will actually run."""
+    out = effective_config(Config(), Secrets(), duplicates={})
+    assert "calendar_import.every_minutes = 15" in out
+    assert 'agenda.props.calendar_id = "Calendar ID"' in out
+    assert 'schedule.project_log_time = "22:00"' in out
+
+
+def test_effective_config_never_prints_a_secret_value():
+    """The output is meant to be pasted when asking why something is off."""
+    secrets = Secrets(
+        notion_token="notion-secret-value",
+        discord_bot_token="discord-secret-value",
+        notion_agenda_db_id="agenda-db-id-value",
+    )
+    out = effective_config(Config(), secrets, duplicates={})
+    assert "notion-secret-value" not in out
+    assert "discord-secret-value" not in out
+    assert "agenda-db-id-value" not in out
+    assert "NOTION_TOKEN = set" in out
+    assert "ANTHROPIC_API_KEY = (unset)" in out
+
+
+def test_effective_config_says_why_a_feature_is_off():
+    out = effective_config(Config(), Secrets(notion_plans_db_id="x"), duplicates={})
+    # Plans needs the assets database too; naming only the plans id would
+    # send someone to check a setting that is already right.
+    assert "off  plans — needs NOTION_ASSETS_DB_ID and NOTION_PLANS_DB_ID" in out
+    assert "off  calendar import — needs CalDAV" in out
+
+
+def test_effective_config_calls_half_configured_english_out():
+    """main.py refuses to start when lessons are set without the other
+    three databases, so the report must not call that on."""
+    secrets = Secrets(notion_english_lessons_db_id="x")
+    out = effective_config(Config(), secrets, duplicates={})
+    assert "off  english — incomplete, the bot will not start" in out
+    assert "NOTION_ENGLISH_REVIEWS_DB_ID" in out
+
+
+def test_effective_config_names_duplicate_env_keys_without_values():
+    out = effective_config(Config(), Secrets(), duplicates={"NOTION_TOKEN": 2})
+    assert "NOTION_TOKEN appears 2 times" in out

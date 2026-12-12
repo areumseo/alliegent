@@ -47,12 +47,31 @@ mood_week_time = "21:30"
 mood_cleanup = "04:30"
 mood_backup_weekday = "sun"
 mood_backup_time = "22:00"
+# Half-yearly bonus: paid at the end of September and March, moved from
+# Expected into Savings on this day of the following month.
+bonus_rollover_months = [4, 10]
+bonus_rollover_day = 1
+bonus_rollover_time = "09:00"
+# Last day of each ESPP offering period; contributions become shares the
+# next day. Listed rather than recurring because the plan's dates drift —
+# add the next one when it is announced.
+espp_purchase_dates = ["2027-03-11"]
+espp_rollover_time = "09:00"
+# Each project's day in its #build post, and the morning list of what is
+# open in every project.
+project_log_time = "22:00"
+project_open_time = "08:00"
+# Build costs for the month just ended, on this day of the month.
+build_costs_day = 1
+build_costs_time = "09:30"
 
 [plans]
 # Vested + SNOW as a share of Liquid, above which the check warns.
 snow_cap = 0.30
 # Months in a row closing under Low before the row is marked Revised.
 low_streak = 3
+# Yearly allowance on foreign-stock gains before the 22% applies.
+gain_allowance = 2500000
 
 [news]
 # How many stories the digest aims for. The model returns fewer when fewer
@@ -62,6 +81,9 @@ count = 5
 [agenda]
 # Length of the week the scaffolding job fills in.
 scaffold_days = 7
+# How far back category inference looks at how the same activity was
+# filed before.
+category_lookback_days = 120
 
 [agenda.props]
 title = "Name"          # title property
@@ -71,6 +93,7 @@ recurring = "" # checkbox marking items that repeat weekly
 category = "Category"   # select; copied onto scaffolded items
 project = "Project DB"  # relation to the projects DB; "" disables the link
 priority = "Priority"   # select (High / Medium / Low); "" disables it
+calendar_id = "Calendar ID" # text; the calendar import's key. "" switches it off
 
 [agenda.status_values]
 # Used when `status` is a status/select property. Ignored for checkbox.
@@ -96,6 +119,10 @@ next_item = "Next Action"
 done_week = "Done (7d)"
 open_count = "Open"
 progress = "Progress"
+# GitHub repositories (owner/repo, comma-separated) and where the bot
+# records the project's #build forum post.
+repos = "GitHub"
+thread = "Discord Thread"
 
 [projects.status_values]
 active = "In progress"
@@ -113,3 +140,18 @@ raw_retention_days = 14
 # exist; the bot never creates it. Blank switches backups off.
 backup_dir = ""
 backup_keep = 8
+
+[karrot]
+# Nothing to configure yet; the reports are scheduled from [schedule].
+
+[calendar_import]
+# Copy calendar events into the agenda every this many minutes.
+# 0 switches the import off.
+every_minutes = 15
+# How far ahead to copy, counting today.
+days = 14
+# All-day events mark the day rather than being something to do in it,
+# so they are left out unless this is on.
+include_all_day = false
+# Every key ever imported, so a row deleted in Notion is not brought back.
+imported_path = "data/calendar_imported.json"

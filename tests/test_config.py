@@ -91,3 +91,28 @@ def test_shipped_toml_parses_and_matches_model_defaults():
 
 def test_missing_toml_falls_back_to_defaults(tmp_path):
     assert load_config(tmp_path / "nope.toml").timezone == "Asia/Seoul"
+
+
+def _leaf_paths(values, prefix=""):
+    paths = set()
+    for key, value in values.items():
+        path = f"{prefix}{key}"
+        if isinstance(value, dict) and value:
+            paths |= _leaf_paths(value, f"{path}.")
+        elif not isinstance(value, dict):
+            paths.add(path)
+    return paths
+
+
+def test_shipped_toml_lists_every_setting_the_model_has():
+    """alliegent.toml is the inventory someone edits. A setting that exists
+    only as a model default is invisible there — calendar import ran every
+    fifteen minutes from a section the file never mentioned — so adding a
+    field to the model means adding it to the file in the same change."""
+    import tomllib
+
+    from alliegent.config import DEFAULT_TOML
+
+    with DEFAULT_TOML.open("rb") as fh:
+        shipped = tomllib.load(fh)
+    assert _leaf_paths(shipped) == _leaf_paths(Config().model_dump())
