@@ -373,7 +373,7 @@ cp /tmp/restore/* data/
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.alliegent.bot.plist
 ```
 
-**What may leave the machine.** Nothing, as built: no part of `#mood` calls a model. The rule if one is ever added is that only scores and one-line notes may be sent; long entries and transcripts stay in `mood.db`. `/talk` is for carrying elsewhere by hand, so it follows the same rule. Mentioning the bot in `#mood` is still a check-in, so nothing written there goes to the chat agent.
+**What may leave the machine.** Nothing, as built: no part of `#mood` calls a model. The rule if one is ever added is that only scores and one-line notes may be sent; long entries and transcripts stay in `mood.db`. `/talk` is for carrying elsewhere by hand, so it follows the same rule. Mentioning the bot in `#mood` is still a check-in, so nothing written there goes to the chat agent. The one exception is the weekly backup when `backup_dir` points at a synced folder such as iCloud Drive, which is how this setup runs: what leaves is the encrypted file, unreadable without `MOOD_BACKUP_KEY`.
 
 ## Assets
 
