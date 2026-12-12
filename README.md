@@ -47,6 +47,7 @@ The evening alert stays silent when there is nothing pending. A daily "all clear
 | `/overdue` | Overdue, unfinished items — numbered, so they can be cleared |
 | `/build summary` · `open` · `costs [month]` · `tools` · `spend <tool> <amount> [month] [note]` · `log <project>` · `status <project> <status>` | The last seven days of every open project; what is open in each; the cost report for a month (last month by default); the tools as they stand, a month each; a usage charge recorded in Build Spend; one project's day so far, as tonight's post will say it; set a project's status in Notion (a Done one can be reopened). Typed inside a project's forum post, they answer in that post |
 | `/brief` | Run the daily brief now |
+| `/ops` | Is the bot actually running? Each scheduled job's last run (✅ sent, 💤 quiet, ❌ failed, with its duration), its last success when the last run failed, and its next run; the instance (host, commit, pid, uptime); and which features are on. Answered only to you. See [Is it quiet or broken?](#is-it-quiet-or-broken) |
 | `/ask <question>` | Ask alliegent what it thinks, from any channel. It answers where it was asked, from that channel's own reports — costs and project status in `#build`, the snapshot and plan in `#assets`, sales in `#karrot`, the day anywhere else — and from the last two weeks of messages in every channel but `#mood`, and gives a view first, then the reasons. It has no tools and writes nothing |
 | `/assets show` · `/assets trend` · `/assets plan` · `/assets gain <amount> [month]` · `/assets retirement` | Latest snapshot with what changed, the recent history, the latest snapshot against the month it is heading for, a realised gain on foreign shares recorded against the year's allowance, and income after retirement in won a month |
 | `/karrot …` | Second-hand listings: `list`, `add`, `sold`, `sent`, `paid`, `spent`, `bought`, `sales`, `summary` |
@@ -589,6 +590,28 @@ uv run python -m alliegent.cli config
 
 That output is safe to paste into a chat or an issue when asking why
 something is off.
+
+### Is it quiet or broken?
+
+The bot stays silent when there is nothing to say, which from the outside
+looks exactly like a bot that has stopped. Every scheduled run therefore
+leaves a row in a local SQLite ledger (`data/ops.db`, `[ops]` in
+`alliegent.toml`, kept 30 days): when it started, how long it took, and
+whether it **sent** something, stayed **quiet**, or **failed**. `/ops` reads
+it back. When Discord itself is what's down, the same report is available
+over SSH on the Mac mini:
+
+```bash
+uv run python -m alliegent.cli ops
+```
+
+Every failure notice ends with the instance that posted it
+(`host@commit pid N`), and `/ops` warns when another instance has run jobs
+since this one started — two copies of the bot each look healthy from inside.
+
+The ledger cannot report a process that is not running at all; an external
+heartbeat (a ping after the morning brief, alerting from outside Discord
+when it doesn't arrive) is the planned next step.
 
 ## Notes on the Notion API
 

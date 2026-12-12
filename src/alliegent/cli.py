@@ -8,6 +8,7 @@ can be checked before letting the scheduler loose:
     uv run python -m alliegent.cli scaffold --commit # actually create rows
     uv run python -m alliegent.cli feeds             # what each news feed returns
     uv run python -m alliegent.cli config            # effective config, secrets redacted
+    uv run python -m alliegent.cli ops               # the job ledger, as /ops shows it
     uv run python -m alliegent.cli plan              # last month against its plan
     uv run python -m alliegent.cli projectlog        # each project's day, as posted at 22:00
 
@@ -46,7 +47,7 @@ JOBS = (
 
 # Diagnostics rather than jobs: they report on the setup instead of producing
 # a message, so they have nothing to post and no channel to post it to.
-CHECKS = ("feeds", "calendars", "config")
+CHECKS = ("feeds", "calendars", "config", "ops")
 
 # Which channel each job posts to, mirroring jobs.py.
 JOB_CHANNEL = {
@@ -389,6 +390,17 @@ async def _run(name: str, commit: bool, send: bool) -> int:
         # No Notion token required: this is the command for finding out
         # which settings are missing, so it must run when they are.
         print(effective_config(config, get_secrets()))
+        return 0
+    if name == "ops":
+        # For when Discord is the thing that is down: the same report as
+        # /ops, read straight from the ledger file. The scheduler lives in
+        # the bot's process, so there is no "next run" from here, and the
+        # instance line is this shell, not the bot.
+        from .ops import Ledger, report
+
+        path = config.ops.resolved_path
+        ledger = Ledger(path) if path.exists() else None
+        print(report(ledger, {}, _feature_lines(config, get_secrets()), config.tz))
         return 0
 
     secrets = get_secrets()

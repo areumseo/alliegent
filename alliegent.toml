@@ -167,3 +167,9 @@ imported_path = "data/calendar_imported.json"
 # The last cleanup list shown (Saturday's, or /cleanup's), which /cleanup N
 # picks from, so acting on one number does not renumber the rest.
 cleanup_path = "data/calendar_cleanup.json"
+
+[ops]
+# The job ledger behind /ops and `cli ops`: one row per scheduled run
+# (sent / quiet / failed, with its duration), kept 30 days. Relative to the
+# repository root; data/ is gitignored and survives the updater's reset.
+db_path = "data/ops.db"

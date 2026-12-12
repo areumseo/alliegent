@@ -399,6 +399,18 @@ class MoodConfig(BaseModel):
         return path if path.is_absolute() else REPO_ROOT / path
 
 
+class OpsConfig(BaseModel):
+    # The job ledger behind /ops: one row per scheduled run. Relative paths
+    # are taken from the repository root; data/ is gitignored and survives
+    # the updater's reset.
+    db_path: str = "data/ops.db"
+
+    @property
+    def resolved_path(self) -> Path:
+        path = Path(self.db_path).expanduser()
+        return path if path.is_absolute() else REPO_ROOT / path
+
+
 class Config(BaseModel):
     timezone: str = "Asia/Seoul"
     schedule: Schedule = Field(default_factory=Schedule)
@@ -409,6 +421,7 @@ class Config(BaseModel):
     plans: PlansConfig = Field(default_factory=PlansConfig)
     mood: MoodConfig = Field(default_factory=MoodConfig)
     calendar_import: CalendarImportConfig = Field(default_factory=CalendarImportConfig)
+    ops: OpsConfig = Field(default_factory=OpsConfig)
 
     @property
     def tz(self) -> ZoneInfo:
