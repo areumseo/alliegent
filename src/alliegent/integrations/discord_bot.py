@@ -5,10 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
-import tempfile
 from collections.abc import Coroutine
 from datetime import date, datetime, time, timedelta
-from pathlib import Path
 from time import monotonic
 from typing import Any
 
@@ -17,12 +15,14 @@ from discord import app_commands
 
 from .. import ask as ask_module
 from .. import assets as assets_module
-from .. import channel_history, karrot, mood, reports
+from .. import channel_history, karrot, reports
 from ..agenda import AgendaService, Project, ProjectService
 from ..chat import ChatAgent, strip_mentions
 from ..config import Config, Secrets
 from ..jobs import Jobs
+from . import discord_english, discord_mood
 from .calendar import make_range_source, make_source
+from .discord_common import _deliver, parse_day
 
 log = logging.getLogger(__name__)
 
@@ -124,11 +124,11 @@ class AlliegentBot(discord.Client):
         # what is written there never goes to the model.
         mood_channel = self.secrets.discord_mood_channel_id
         if self.mood is not None and mood_channel and message.channel.id == mood_channel:
-            await self._mood_message(message)
+            await discord_mood.handle_message(self, message)
             return
         english_channel = self.secrets.discord_english_channel_id
         if self.english is not None and english_channel and message.channel.id == english_channel:
-            await self._english_message(message)
+            await discord_english.handle_message(self, message)
             return
 
         # A reply to an /ask answer carries that conversation on, mention or
@@ -307,197 +307,6 @@ class AlliegentBot(discord.Client):
     def today(self) -> date:
         return datetime.now(self.config.tz).date()
 
-    async def _mood_message(self, message: discord.Message) -> None:
-        """A #mood message is the day's check-in: a score, a note, a long entry
-        or a voice memo. Nothing it says is logged or echoed back."""
-        day = mood.checkin_day(datetime.now(self.config.tz))
-        # "@alliegent 3" is a score too: a mention here is not a question.
-        # Not strip_mentions, which joins lines -- and the line breaks are
-        # what keep a multi-line entry from being read as a one-line note.
-        content = message.content
-        if self.user is not None:
-            for form in (f"<@{self.user.id}>", f"<@!{self.user.id}>"):
-                content = content.replace(form, "")
-        reply = mood.parse_reply(content)
-        voice = next(
-            (a for a in message.attachments if (a.content_type or "").startswith("audio/")),
-            None,
-        )
-        if voice is not None:
-            try:
-                async with message.channel.typing():
-                    spoken = await self._transcribe(voice)
-            except mood.VoiceUnavailable as exc:
-                log.error("voice memo not transcribed: %s", exc)
-                await message.reply(
-                    f"⚠️ Could not transcribe that ({exc}). Type it instead.",
-                    mention_author=False,
-                )
-                return
-            except Exception as exc:
-                # The type only: a message from deep in the decoder could
-                # carry part of what was said.
-                log.error("voice memo failed: %s", type(exc).__name__)
-                await message.reply(
-                    "⚠️ Could not transcribe that. Type it instead.", mention_author=False
-                )
-                return
-            # Spoken words are an entry, never a note: a note is the one thing
-            # a summary may quote, and a transcript was not written to be.
-            parts = [reply.raw_text, reply.note, spoken]
-            raw = "\n".join(p for p in parts if p) or None
-            reply = mood.Reply(score=reply.score, raw_text=raw)
-        if reply == mood.Reply():
-            return
-        entry = self.mood.record(
-            day, score=reply.score, note=reply.note, raw_text=reply.raw_text
-        )
-        await message.reply(
-            mood.confirmation(entry, wrote=reply.raw_text is not None),
-            mention_author=False,
-        )
-        await self._mood_notice(day, " ".join(t for t in (content, reply.raw_text) if t))
-
-    async def _mood_notice(self, day: date, written: str) -> None:
-        """After a check-in: point to people if what was written says danger,
-        otherwise send whichever offer the rules call for, if any."""
-        if mood.mentions_crisis(written):
-            # Every time, never on a cooldown: this is the one message that
-            # must not be skipped for having been sent before.
-            await self.notify(mood.SAFETY_NOW, "mood")
-            self.mood.log_prompt(day, "safety")
-            return
-        notice = mood.due_notice(self.mood, day)
-        if notice is not None:
-            kind, text = notice
-            await self.notify(text, "mood")
-            self.mood.log_prompt(day, kind)
-
-    async def _transcribe(self, attachment: discord.Attachment) -> str:
-        """Transcribe on this machine; the audio is deleted straight after."""
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / (Path(attachment.filename).name or "memo.ogg")
-            await attachment.save(path)
-            return await asyncio.to_thread(
-                mood.transcribe, path, self.config.mood.whisper_model
-            )
-
-    async def _english_message(self, message: discord.Message) -> None:
-        """A reply to a quiz is answers; anything else is lesson material."""
-        from .. import english as eng
-
-        api_key = self.secrets.anthropic_api_key
-        if not api_key:
-            await message.reply("⚠️ ANTHROPIC_API_KEY is not set.", mention_author=False)
-            return
-
-        reference = message.reference.message_id if message.reference else None
-        if reference:
-            pending = await self.english.pending_for(str(reference))
-            if pending:
-                await self._grade_quiz(message, pending)
-                return
-
-        async with message.channel.typing():
-            try:
-                await self._ingest_lesson(message, api_key)
-            except eng.EnglishUnavailable as exc:
-                log.error("english ingest failed: %s", exc)
-                await message.reply(
-                    f"⚠️ Could not read that lesson: {exc}", mention_author=False
-                )
-
-    async def _ingest_lesson(self, message: discord.Message, api_key: str) -> None:
-        from .. import english as eng
-
-        material = eng.Material()
-        sources: list[str] = []
-        links = eng.urls_in(message.content)
-        material.text = eng.URL_PATTERN.sub(" ", message.content).strip()
-        if material.text:
-            sources.append("text")
-
-        for attachment in message.attachments:
-            kind = (attachment.content_type or "").split(";")[0]
-            data = await attachment.read()
-            if kind == "application/pdf" or attachment.filename.lower().endswith(".pdf"):
-                text = eng.pdf_text(data)
-                if text:
-                    material.pdf_texts.append(text)
-                else:
-                    material.scanned_pdfs.append(data)
-                sources.append(attachment.filename)
-            elif kind.startswith("image/"):
-                material.images.append((kind, data))
-                sources.append(attachment.filename)
-
-        if not material.has_lesson:
-            # Only a link. A reference page is background, not a lesson, so it
-            # is attached to today's lesson rather than becoming a second one --
-            # the PDF and its link usually arrive as two messages.
-            if links:
-                todays = await self.english.lessons_on(self.today())
-                if todays:
-                    await self.english.attach_reference(todays[-1].id, links[0])
-                    await message.reply(
-                        f"🔗 Linked to today's lesson — {todays[-1].topic}",
-                        mention_author=False,
-                    )
-                    return
-            await message.reply(
-                "⚠️ Nothing to review there yet — the lesson itself is in the PDF. "
-                "Post the PDF, a screenshot or your notes; a reference link can come "
-                "with it or after.",
-                mention_author=False,
-            )
-            return
-
-        for link in links:
-            material.reference_urls.append(link)
-            material.reference_texts.append(await eng.fetch_reference(link))
-            sources.append(link)
-
-        notes = await eng.extract(api_key, material)
-        raw_text = "\n\n".join(
-            part for part in [material.text, *material.pdf_texts] if part
-        )
-        _, expressions, mistakes = await self.english.save_lesson(
-            self.today(), notes, raw_text, links[0] if links else None
-        )
-        await message.reply(
-            eng.saved_message(notes["topic"], expressions, mistakes, sources),
-            mention_author=False,
-        )
-
-    async def _grade_quiz(self, message: discord.Message, pending: list) -> None:
-        from .. import english as eng
-
-        answers = eng.split_answers(message.content, len(pending))
-        expressions = [
-            await self.english.expression(review.expression_id) if review.expression_id else None
-            for review in pending
-        ]
-        items = [
-            (review.prompt, (expr.tutor_version or expr.phrase) if expr else "", answer)
-            for review, expr, answer in zip(pending, expressions, answers, strict=True)
-        ]
-        async with message.channel.typing():
-            try:
-                grades = await eng.grade(self.secrets.anthropic_api_key, items)
-            except eng.EnglishUnavailable as exc:
-                log.error("english grading failed: %s", exc)
-                await message.reply(f"⚠️ Could not grade that: {exc}", mention_author=False)
-                return
-
-        rows = []
-        for review, expr, answer, (result, feedback) in zip(
-            pending, expressions, answers, grades, strict=True
-        ):
-            await self.english.save_grade(review.id, answer, result, feedback)
-            rows.append((review, expr, answer, result, feedback))
-        for part in reports.chunk(eng.graded_message(rows)):
-            await message.reply(part, mention_author=False)
-
     def spawn(self, coro: Coroutine[Any, Any, None]) -> None:
         """Run a slow command in the background.
 
@@ -508,45 +317,6 @@ class AlliegentBot(discord.Client):
         task = asyncio.create_task(coro)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-
-
-async def _reply(interaction: discord.Interaction, message: str) -> None:
-    """Send a possibly-long message as one response plus followups."""
-    parts = reports.chunk(message)
-    for part in parts:
-        await interaction.followup.send(part, suppress_embeds=True)
-
-
-async def _deliver(
-    bot: AlliegentBot, interaction: discord.Interaction, message: str, kind: str
-) -> None:
-    """Post to the channel this kind belongs to, wherever it was invoked from.
-
-    A command and its scheduled twin should land in the same place, or the
-    archive ends up split across whichever channel someone happened to be in.
-    Invoked from that channel already, it just replies inline — posting there
-    and acknowledging here would duplicate it.
-    """
-    try:
-        target = bot.secrets.channel_for(kind)
-    except RuntimeError:
-        await _reply(interaction, message)
-        return
-
-    if interaction.channel_id == target:
-        await _reply(interaction, message)
-        return
-    # Inside a post of the target forum counts as being there: a command
-    # typed in a project's post answers in that post, not in Overview.
-    if getattr(interaction.channel, "parent_id", None) == target:
-        await _reply(interaction, message)
-        return
-
-    await bot.notify(message, kind)
-    channel = bot.get_channel(target)
-    named = isinstance(channel, discord.TextChannel | discord.ForumChannel)
-    name = f"#{channel.name}" if named else "its channel"
-    await interaction.followup.send(f"📨 Posted to {name}.")
 
 
 # The #build forum's own post: what the channel said before it was a forum.
@@ -641,45 +411,6 @@ async def _add_to_calendar(
         log.exception("calendar write failed")
         return f"⚠️ Not added to the calendar: {type(exc).__name__}"
     return f"📅 Calendar — {where}, {shown}"
-
-
-def parse_day(text: str | None, today: date) -> date:
-    """Accept 'today', 'tomorrow', 'MM-DD', 'YYYY-MM-DD', or the Korean
-    equivalents, which are shorter to type on a Korean keyboard."""
-    if not text:
-        return today
-    # Trailing punctuation and capitalisation both come free from phone
-    # keyboards; "Tomorrow." should not be a parse error.
-    value = text.strip().strip(".!,").strip()
-    relative = {
-        "오늘": 0,
-        "내일": 1,
-        "모레": 2,
-        "내일모레": 2,
-        "today": 0,
-        "tod": 0,
-        "tomorrow": 1,
-        "tmr": 1,
-        "tmrw": 1,
-        "day after tomorrow": 2,
-    }
-    key = value.casefold()
-    if key in relative:
-        return today + timedelta(days=relative[key])
-    # Year-less input is assumed to mean the current year, so it is filled in
-    # before parsing rather than after (strptime defaults to 1900 otherwise).
-    for fmt, candidate in (
-        ("%Y-%m-%d", value),
-        ("%Y-%m-%d", f"{today.year}-{value}"),
-        ("%Y-%m/%d", f"{today.year}-{value}"),
-    ):
-        try:
-            return datetime.strptime(candidate, fmt).date()
-        except ValueError:
-            continue
-    raise ValueError(
-        f"Couldn't read that date: {text!r} — try today, tomorrow, 2026-08-15, or 08-15"
-    )
 
 
 def split_numbers_and_when(text: str) -> tuple[str, str]:
@@ -1835,104 +1566,7 @@ def _register(bot: AlliegentBot) -> None:
             if typed in name.casefold()
         ][:25]
 
-    @tree.command(name="checkin", description="Record today's mood, 1-5")
-    @app_commands.describe(
-        score="1 (low) to 5 (high), or a face",
-        note="One line, optional",
-    )
-    async def checkin_cmd(
-        interaction: discord.Interaction, score: str, note: str | None = None
-    ) -> None:
-        # Seen only by whoever typed it, unless it was typed in #mood itself:
-        # a check-in made from a shared channel must not be posted there.
-        private = interaction.channel_id != bot.secrets.discord_mood_channel_id
-        if bot.mood is None:
-            await interaction.response.send_message(
-                "⚠️ DISCORD_MOOD_CHANNEL_ID is not set.", ephemeral=True
-            )
-            return
-        value = mood.parse_score(score)
-        if value is None:
-            await interaction.response.send_message(
-                "⚠️ A score is 1 to 5, or a face.", ephemeral=True
-            )
-            return
-        day = mood.checkin_day(datetime.now(bot.config.tz))
-        entry = bot.mood.upsert(day, value, note)
-        await interaction.response.send_message(
-            mood.confirmation(entry), ephemeral=private
-        )
-        await bot._mood_notice(day, note or "")
-
-    @tree.command(name="week", description="The last seven days in #mood")
-    async def week_cmd(interaction: discord.Interaction) -> None:
-        private = interaction.channel_id != bot.secrets.discord_mood_channel_id
-        await interaction.response.defer(ephemeral=private)
-        if bot.mood is None:
-            await interaction.followup.send("⚠️ DISCORD_MOOD_CHANNEL_ID is not set.")
-            return
-        day = mood.checkin_day(datetime.now(bot.config.tz))
-        message = await bot.jobs.build_mood_week(day)
-        if message is None:
-            await interaction.followup.send("No check-ins in the last seven days.")
-            return
-        await _deliver(bot, interaction, message, "mood")
-
-    @tree.command(name="talk", description="Two weeks of #mood as text to paste into a chat")
-    async def talk_cmd(interaction: discord.Interaction) -> None:
-        # Answered where it is asked, and only to its author outside #mood:
-        # it is something to copy, not a post for the channel's record.
-        private = interaction.channel_id != bot.secrets.discord_mood_channel_id
-        if bot.mood is None:
-            await interaction.response.send_message(
-                "⚠️ DISCORD_MOOD_CHANNEL_ID is not set.", ephemeral=True
-            )
-            return
-        end = mood.checkin_day(datetime.now(bot.config.tz))
-        entries = bot.mood.between(end - timedelta(days=mood.TALK_DAYS - 1), end)
-        if not entries:
-            await interaction.response.send_message(
-                "No check-ins in the last two weeks.", ephemeral=private
-            )
-            return
-        await interaction.response.send_message(
-            mood.talk_summary(end, entries), ephemeral=private
-        )
-        bot.mood.mark_answered("talk_offer")
-
-    @tree.command(name="forget", description="Delete #mood check-ins: one day, or all")
-    @app_commands.describe(when="A date (2026-10-18, 10-18, today, yesterday) or 'all'")
-    async def forget_cmd(interaction: discord.Interaction, when: str) -> None:
-        if bot.mood is None:
-            await interaction.response.send_message(
-                "⚠️ DISCORD_MOOD_CHANNEL_ID is not set.", ephemeral=True
-            )
-            return
-        # Always private: what was deleted is nobody else's business either.
-        if when.strip().casefold() == "all":
-            day = None
-        else:
-            try:
-                text = when.strip().casefold()
-                today = mood.checkin_day(datetime.now(bot.config.tz))
-                if text in {"yesterday", "어제"}:
-                    day = today - timedelta(days=1)
-                else:
-                    day = parse_day(text, today)
-            except ValueError as exc:
-                await interaction.response.send_message(f"⚠️ {exc}", ephemeral=True)
-                return
-        count = bot.mood.forget(day)
-        what = "everything" if day is None else reports.fmt_date(day)
-        backups = (
-            " Copies in backups made before now remain until they rotate out."
-            if bot.config.mood.backup_dir and count
-            else ""
-        )
-        await interaction.response.send_message(
-            f"🗑️ Deleted {what} ({count} check-in{'s' * (count != 1)}).{backups}",
-            ephemeral=True,
-        )
+    discord_mood.register(bot)
 
     @tree.command(name="brief", description="Run the daily brief now")
     async def brief_cmd(interaction: discord.Interaction) -> None:
