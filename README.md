@@ -309,7 +309,7 @@ Answers are read as a **reply to the quiz message**, which is how they are told 
 
 **Earlier phrases come back on a schedule.** Each evening the Reviews history is read and every phrase gets a next date by a fixed rule, with no model involved: 1 day after it was asked, then 3, 7 and 21 days for each Correct answer in a row. A Missed answer starts it over at 1 day; Close keeps the current gap without growing it. A quiz left unanswered changes nothing. The quiz is three questions from today's lesson and two due reviews, most overdue first, each side topping up the other when it runs short; reviews are marked 🔁. The schedule is recomputed rather than stored, so editing a result in Notion moves the phrase too.
 
-On days without a lesson a short review-only quiz goes out if anything is due, and nothing at all otherwise. `english_review_without_lesson = false` under `[schedule]` makes those days silent again, leaving due reviews for the next lesson's quiz.
+On days without a lesson a short review-only quiz of up to two due phrases goes out, and nothing at all otherwise. `english_review_without_lesson = false` under `[schedule]` makes those days silent again, leaving due reviews for the next lesson's quiz.
 
 The pre-lesson review and the monthly mistake report are still to come.
 

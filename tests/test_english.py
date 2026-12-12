@@ -438,3 +438,11 @@ async def test_a_review_only_quiz_is_not_sent_twice_in_a_day():
     _, jobs, sent = review_setup([], old, reviews, alone=True)
     await jobs.run_english_quiz()
     assert sent == []
+
+
+async def test_a_review_only_quiz_is_short():
+    old = [expression_page(f"O{i}", "L0", f"old {i}", f"old situation {i}") for i in range(4)]
+    reviews = [review_page(f"R{i}", f"O{i}", "2026-09-14", "Missed") for i in range(4)]
+    _, jobs, sent = review_setup([], old, reviews, alone=True)
+    await jobs.run_english_quiz()
+    assert "**2.**" in sent[0][0] and "**3.**" not in sent[0][0]

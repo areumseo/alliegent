@@ -427,6 +427,10 @@ class Jobs:
         due_ids = eng.due_for_review(history, today)[: eng.QUIZ_SIZE]
         due = [e for e in await self.english.expressions_by_id(due_ids) if e.context]
         from_lesson, from_reviews = eng.mix_questions(new, due)
+        if not lessons:
+            # Without a lesson it is a short review, the two a lesson quiz
+            # would have carried, not five questions on a quiet evening.
+            from_reviews = from_reviews[: eng.QUIZ_SIZE - eng.LESSON_SHARE]
         questions = from_lesson + from_reviews
         if not questions:
             if lessons:
