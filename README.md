@@ -627,6 +627,10 @@ uv run pytest
 uv run ruff check .
 ```
 
+### Dependency updates
+
+Dependabot (`.github/dependabot.yml`) opens a PR every Monday morning for `uv.lock` (minor and patch bumps grouped into one, majors one at a time) and once a month for the CI actions. Nothing merges by itself: CI runs ruff and pytest on each, and a merged one reaches the Mac mini like any other change, where the updater runs `uv sync` and the tests again before restarting. The actions in `ci.yml` are pinned to a commit SHA with the tag beside it, so a moved tag cannot change what CI runs; Dependabot updates the SHA and the comment together.
+
 ### Releases
 
 The mini follows `main`, so a release does not deploy anything — it names a
