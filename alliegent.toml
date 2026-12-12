@@ -21,7 +21,9 @@ asset_prompt_time = "09:00"
 # Month end against the plan. Checked daily, reported once: on the first day
 # a snapshot dated on or after the 1st exists.
 plan_report_time = "09:00"
-english_quiz = "20:30"              # English: quiz on today's lesson, if any
+english_quiz = "20:30"              # English: quiz on today's lesson plus due reviews
+# Also quiz on due reviews on days without a lesson (two questions or so). Off: those days stay silent.
+english_review_without_lesson = true
 # Nudge about today's unfinished items. One in the afternoon while the day
 # can still change, one at night to close it out. Silent when nothing is left.
 incomplete_alert = ["14:00", "19:30"]
@@ -29,6 +31,10 @@ incomplete_alert = ["14:00", "19:30"]
 # Prompt to plan the coming week, with what is already in it.
 weekly_planning_weekday = "sat"
 weekly_planning_time = "10:00"
+# Agenda rows copied from the calendar whose event is gone (moved to another
+# day, cancelled), listed for /cleanup. Nothing is changed by the list itself.
+calendar_cleanup_weekday = "sat"
+calendar_cleanup_time = "09:50"
 
 # Copies last week's Recurring rows onto the coming week. An empty time
 # disables a job; this one is off because nothing repeats weekly yet. Tick
@@ -136,9 +142,12 @@ db_path = "data/mood.db"
 whisper_model = "mlx-community/whisper-large-v3-turbo"
 # Long entries and transcripts are cleared after this many days.
 raw_retention_days = 14
-# A folder on the external disk for the weekly encrypted backup. It must
-# exist; the bot never creates it. Blank switches backups off.
-backup_dir = ""
+# A folder for the weekly encrypted backup. It must exist; the bot never
+# creates it. Blank switches backups off. iCloud Drive (chosen 2026-12-12,
+# since the Mac mini is out of reach for plugging in a disk): only the
+# Fernet-encrypted files go there, and MOOD_BACKUP_KEY never leaves .env and
+# the password manager.
+backup_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/alliegent-backup"
 backup_keep = 8
 
 [karrot]
@@ -155,3 +164,12 @@ days = 14
 include_all_day = false
 # Every key ever imported, so a row deleted in Notion is not brought back.
 imported_path = "data/calendar_imported.json"
+# The last cleanup list shown (Saturday's, or /cleanup's), which /cleanup N
+# picks from, so acting on one number does not renumber the rest.
+cleanup_path = "data/calendar_cleanup.json"
+
+[ops]
+# The job ledger behind /ops and `cli ops`: one row per scheduled run
+# (sent / quiet / failed, with its duration), kept 30 days. Relative to the
+# repository root; data/ is gitignored and survives the updater's reset.
+db_path = "data/ops.db"

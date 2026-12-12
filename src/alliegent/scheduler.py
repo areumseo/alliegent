@@ -8,6 +8,7 @@ from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.date import DateTrigger
 
+from . import ops
 from .config import Config
 from .jobs import Jobs
 
@@ -41,6 +42,7 @@ JOB_CHANNELS = {
     "project_open": "build",
     "build_costs": "build",
     "calendar_import": "agenda",
+    "calendar_cleanup": "agenda",
     "mood_checkin": "mood",
     "mood_week": "mood",
     "mood_cleanup": "mood",
@@ -48,7 +50,7 @@ JOB_CHANNELS = {
 }
 
 
-def _announcing(jobs: Jobs, name: str, func):
+def _announcing(jobs: Jobs, name: str, func, ledger: ops.Ledger | None = None):
     """Run a job, and say so in its own channel when it fails.
 
     Once per scheduled run, which is the same cadence as the message that
@@ -56,16 +58,20 @@ def _announcing(jobs: Jobs, name: str, func):
     than leaving two days of silence to be noticed by accident.
     """
     kind = JOB_CHANNELS.get(name.split("@")[0], "agenda")
+    body = ops.recorded(ledger, name, func)
 
     async def run() -> None:
         try:
-            await func()
+            await body()
         except Exception as exc:
             log.exception("%s failed", name)
             try:
+                # The instance, so a failure from a second copy of the bot
+                # (an old checkout, a laptop left running) names itself.
                 await jobs.notify(
                     f"⚠️ `{name}` failed: {type(exc).__name__}. "
-                    "The message it would have sent is missing, not empty.",
+                    "The message it would have sent is missing, not empty. "
+                    f"(`{ops.instance().label}`)",
                     kind,
                 )
             except Exception:
@@ -75,7 +81,9 @@ def _announcing(jobs: Jobs, name: str, func):
     return run
 
 
-def build_scheduler(jobs: Jobs, config: Config) -> AsyncIOScheduler:
+def build_scheduler(
+    jobs: Jobs, config: Config, ledger: ops.Ledger | None = None
+) -> AsyncIOScheduler:
     sched = config.schedule
     scheduler = AsyncIOScheduler(timezone=config.tz)
 
@@ -89,7 +97,7 @@ def build_scheduler(jobs: Jobs, config: Config) -> AsyncIOScheduler:
             hour=hour, minute=minute, day_of_week=day_of_week, timezone=config.tz
         )
         scheduler.add_job(
-            _announcing(jobs, name, func),
+            _announcing(jobs, name, func, ledger),
             trigger,
             id=name,
             name=name,
@@ -140,7 +148,7 @@ def build_scheduler(jobs: Jobs, config: Config) -> AsyncIOScheduler:
         hour, minute = _hhmm(sched.bonus_rollover_time)
         months = ",".join(str(m) for m in sched.bonus_rollover_months)
         scheduler.add_job(
-            _announcing(jobs, "bonus_rollover", jobs.run_bonus_rollover),
+            _announcing(jobs, "bonus_rollover", jobs.run_bonus_rollover, ledger),
             CronTrigger(
                 month=months,
                 day=sched.bonus_rollover_day,
@@ -178,7 +186,9 @@ def build_scheduler(jobs: Jobs, config: Config) -> AsyncIOScheduler:
             if when <= now:
                 continue
             scheduler.add_job(
-                _announcing(jobs, "espp_rollover", jobs.run_espp_rollover),
+                _announcing(
+                    jobs, f"espp_rollover@{day.isoformat()}", jobs.run_espp_rollover, ledger
+                ),
                 DateTrigger(run_date=when, timezone=config.tz),
                 id=f"espp_rollover@{day.isoformat()}",
                 name=f"espp_rollover@{day.isoformat()}",
@@ -192,7 +202,8 @@ def build_scheduler(jobs: Jobs, config: Config) -> AsyncIOScheduler:
     every = config.calendar_import.every_minutes
     if every > 0:
         scheduler.add_job(
-            jobs.run_calendar_import,
+            # Recorded but not announced: it reports its own failures, once a day.
+            ops.recorded(ledger, "calendar_import", jobs.run_calendar_import),
             CronTrigger(minute=f"*/{every}", timezone=config.tz),
             id="calendar_import",
             name="calendar_import",
@@ -205,7 +216,7 @@ def build_scheduler(jobs: Jobs, config: Config) -> AsyncIOScheduler:
     if sched.build_costs_time.strip():
         hour, minute = _hhmm(sched.build_costs_time)
         scheduler.add_job(
-            _announcing(jobs, "build_costs", jobs.run_build_costs),
+            _announcing(jobs, "build_costs", jobs.run_build_costs, ledger),
             CronTrigger(
                 day=sched.build_costs_day, hour=hour, minute=minute, timezone=config.tz
             ),
@@ -232,6 +243,12 @@ def build_scheduler(jobs: Jobs, config: Config) -> AsyncIOScheduler:
         jobs.run_weekly_planning,
         time=sched.weekly_planning_time,
         day_of_week=sched.weekly_planning_weekday,
+    )
+    add(
+        "calendar_cleanup",
+        jobs.run_calendar_cleanup,
+        time=sched.calendar_cleanup_time,
+        day_of_week=sched.calendar_cleanup_weekday,
     )
     add(
         "week_scaffold",

@@ -8,6 +8,7 @@ can be checked before letting the scheduler loose:
     uv run python -m alliegent.cli scaffold --commit # actually create rows
     uv run python -m alliegent.cli feeds             # what each news feed returns
     uv run python -m alliegent.cli config            # effective config, secrets redacted
+    uv run python -m alliegent.cli ops               # the job ledger, as /ops shows it
     uv run python -m alliegent.cli plan              # last month against its plan
     uv run python -m alliegent.cli projectlog        # each project's day, as posted at 22:00
 
@@ -41,11 +42,12 @@ JOBS = (
     "buildcosts",
     "buildtools",
     "calendarimport",
+    "calendarcleanup",
 )
 
 # Diagnostics rather than jobs: they report on the setup instead of producing
 # a message, so they have nothing to post and no channel to post it to.
-CHECKS = ("feeds", "calendars", "config")
+CHECKS = ("feeds", "calendars", "config", "ops")
 
 # Which channel each job posts to, mirroring jobs.py.
 JOB_CHANNEL = {
@@ -62,6 +64,7 @@ JOB_CHANNEL = {
     "buildcosts": "build",
     "buildtools": "build",
     "calendarimport": "agenda",
+    "calendarcleanup": "agenda",
 }
 
 
@@ -161,8 +164,16 @@ def _feature_lines(config, secrets) -> list[str]:
         ))
     lines.append(on_off("ai news + mention chat", bool(secrets.anthropic_api_key),
                         "needs ANTHROPIC_API_KEY"))
-    lines.append(on_off("ai news email", bool(secrets.ai_news_email_to),
-                        "needs AI_NEWS_EMAIL_TO"))
+    # send_ai_news_email refuses without the SMTP login, so the address alone
+    # does not mean an email goes out.
+    email_needs = {
+        "AI_NEWS_EMAIL_TO": secrets.ai_news_email_to,
+        "SMTP_USERNAME": secrets.smtp_username,
+        "SMTP_PASSWORD": secrets.smtp_password,
+    }
+    email_missing = [name for name, value in email_needs.items() if not value]
+    lines.append(on_off("ai news email", not email_missing,
+                        "needs " + ", ".join(email_missing)))
     lines.append(on_off("anthropic usage (live)", bool(secrets.anthropic_admin_key),
                         "needs ANTHROPIC_ADMIN_KEY"))
     lines.append(on_off("github private repos", bool(secrets.github_token),
@@ -191,6 +202,28 @@ def _feature_lines(config, secrets) -> list[str]:
     return lines
 
 
+def _boot_lines(secrets) -> list[str]:
+    """Whether the bot will start at all. main.py stops at boot on a missing
+    required setting or on a missing channel for any feature that is on, so
+    a feature can read "on" above while the whole process refuses to run."""
+    from .main import REQUIRED, enabled_routes
+
+    problems = [
+        f"  ⚠️ missing {name.upper()}" for name in REQUIRED if not getattr(secrets, name)
+    ]
+    for kind in enabled_routes(secrets):
+        try:
+            secrets.channel_for(kind)
+        except RuntimeError:
+            problems.append(
+                f"  ⚠️ no channel for {kind}: set DISCORD_{kind.upper()}_CHANNEL_ID "
+                "or DISCORD_CHANNEL_ID"
+            )
+    if not problems:
+        return ["  ok — required settings and every enabled feature's channel are set"]
+    return ["  the bot will not start:", *problems]
+
+
 def effective_config(config, secrets, duplicates: dict | None = None) -> str:
     """What will actually run: alliegent.toml merged over the model defaults,
     which features that switches on, and which secrets are present.
@@ -205,6 +238,8 @@ def effective_config(config, secrets, duplicates: dict | None = None) -> str:
     )
     lines = [f"Effective config ({source})", ""]
     lines.extend(_render_config(config.model_dump()))
+    lines.extend(["", "Bot start"])
+    lines.extend(_boot_lines(secrets))
     lines.extend(["", "Features"])
     lines.extend(_feature_lines(config, secrets))
     lines.extend(["", "Secrets (presence only, values never shown)"])
@@ -356,6 +391,17 @@ async def _run(name: str, commit: bool, send: bool) -> int:
         # which settings are missing, so it must run when they are.
         print(effective_config(config, get_secrets()))
         return 0
+    if name == "ops":
+        # For when Discord is the thing that is down: the same report as
+        # /ops, read straight from the ledger file. The scheduler lives in
+        # the bot's process, so there is no "next run" from here, and the
+        # instance line is this shell, not the bot.
+        from .ops import Ledger, report
+
+        path = config.ops.resolved_path
+        ledger = Ledger(path) if path.exists() else None
+        print(report(ledger, {}, _feature_lines(config, get_secrets()), config.tz))
+        return 0
 
     secrets = get_secrets()
     secrets.require("notion_token", "notion_agenda_db_id")
@@ -448,6 +494,9 @@ async def _run(name: str, commit: bool, send: bool) -> int:
                 print("(preview only — pass --commit to actually add the rows)\n")
                 if message is None:
                     print("Nothing new to add from the calendar.")
+        elif name == "calendarcleanup":
+            # Lists only; saves the numbered list /cleanup N picks from.
+            message = await jobs.calendar_cleanup()
         elif name == "scaffold":
             message = await jobs.week_scaffold(commit=commit)
             if not commit:

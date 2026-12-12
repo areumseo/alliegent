@@ -28,6 +28,7 @@ EXPECTED = {
     "add",
     "done",
     "delete",
+    "cleanup",
     "change",
     "overdue",
     "ask",
@@ -227,7 +228,9 @@ def test_chat_can_be_disabled_even_with_a_key():
 
 def test_bot_shares_its_notifier_with_the_jobs():
     bot = make_bot()
-    assert bot.jobs.notify == bot.notify
+    # Wrapped once, to count sends for the ops ledger; underneath it is
+    # still the bot's own notifier.
+    assert bot.jobs.notify.__wrapped__ == bot.notify
 
 
 # -- command → channel routing ---------------------------------------------
@@ -251,7 +254,7 @@ COMMAND_CHANNELS = {
 # would turn every write into two messages. So does /ask: an opinion belongs to
 # the conversation it was asked in, whichever channel that is. /checkin is a
 # write confirmation too, and outside #mood it is seen only by its author.
-INLINE_COMMANDS = {"add", "done", "delete", "change", "ask", "checkin", "talk", "forget"}
+INLINE_COMMANDS = {"add", "done", "delete", "cleanup", "change", "ask", "checkin", "talk", "forget"}
 
 
 def test_every_command_either_routes_or_is_deliberately_inline():
@@ -471,3 +474,12 @@ def test_change_asks_for_nothing_required_but_the_numbers():
     change = next(c for c in leaf_commands(make_bot()) if c.qualified_name == "change")
     required = {p.display_name for p in change.parameters if p.required}
     assert required == {"numbers"}
+
+
+def test_ops_command_registers_on_the_bot():
+    """/ops is wired in from main.py, so the bot module stays untouched."""
+    from alliegent import ops
+
+    bot = make_bot()
+    ops.register(bot, None, lambda: None)
+    assert "ops" in {command.name for command in bot.tree.get_commands()}

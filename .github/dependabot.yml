@@ -1,0 +1,29 @@
+# Weekly update PRs for the Python lockfile and the CI actions. Nothing here
+# merges by itself: CI runs ruff + pytest on each PR, and a merge to main is
+# what the Mac mini picks up (it restarts only if the tests pass there too).
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Seoul
+    # One PR for all minor and patch bumps; majors come one by one, since
+    # those are the ones worth reading.
+    groups:
+      python-minor:
+        update-types: [minor, patch]
+    open-pull-requests-limit: 5
+
+  # Actions are pinned to a commit SHA with the tag in a comment; Dependabot
+  # updates both together.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+      timezone: Asia/Seoul
+    groups:
+      actions:
+        patterns: ["*"]

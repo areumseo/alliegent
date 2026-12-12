@@ -14,7 +14,7 @@ The Discord bot and the job scheduler share a single asyncio loop, so the whole 
 | Weekly planning | Sat 10:00 | Prompts you to plan the coming week, showing what's in it, which days are empty, and what's carrying over |
 | Week scaffolding | *off* | Copies last week's `Recurring` items onto the coming week. Disabled until something actually repeats |
 | Project week | Sun 20:00 | Every open project's last seven days in the `#build` Overview post — done, last active, next — with the stalled ones flagged under the table. Silent unless `NOTION_PROJECTS_DB_ID` is set |
-| English quiz | 20:30 daily | Five questions on today's lesson, answered by replying. Silent on days without a lesson |
+| English quiz | 20:30 daily | Five questions, answered by replying: three on today's lesson and two earlier phrases that are due for review. On days without a lesson, only the due reviews, if any |
 | Bonus rollover | 1 Apr and 1 Oct, 09:00 | Moves the half-yearly bonus from Expected into Savings once it has been paid |
 | ESPP rollover | Day after each purchase date, 09:00 | Moves ESPP contributions into Vested once they have become shares |
 | Asset prompt | Mon 09:00 | Asks for this week's balances, carrying last week's figures to edit |
@@ -27,7 +27,7 @@ The Discord bot and the job scheduler share a single asyncio loop, so the whole 
 | Weekly review | Sun 21:00 | Completion stats for the past week as a review draft |
 | Mood week | Sun 21:30 | The last seven days in `#mood`: each day's score beside what the agenda got done, the average against the week before, and words that came up in more than one note. Silent on a week with no check-ins |
 | Mood cleanup | 04:30 daily | Clears long entries and transcripts older than 14 days (`[mood] raw_retention_days`); scores and notes stay |
-| Mood backup | Sun 22:00 | An encrypted copy of `mood.db` on the external disk. Says so in `#mood` when the disk is not connected. Off unless `[mood] backup_dir` is set |
+| Mood backup | Sun 22:00 | An encrypted copy of `mood.db` on the external disk, with `data/calendar_imported.json` and `data/ask_threads.json` sealed beside it. Says so in `#mood` when the disk is not connected. Off unless `[mood] backup_dir` is set |
 | Mood check-in | 21:00 daily | One question in `#mood`. Silent on a day already checked in or already asked. Off unless `DISCORD_MOOD_CHANNEL_ID` is set |
 
 The evening alert stays silent when there is nothing pending. A daily "all clear" ping trains you to ignore the channel, so only the morning brief is unconditional — and it distinguishes a day you finished from a day with nothing on it, rather than reporting both as empty.
@@ -42,10 +42,12 @@ The evening alert stays silent when there is nothing pending. A daily "all clear
 | `/add <task> [when] [at] [category] [priority] [project] [cal]` | Add an item, optionally at a time. `category` is offered from the database's own options; left out, it is inferred from how the same activity was filed before. `priority` is optional and offered from the Priority column's options (High / Medium / Low suggested). `project` is offered from the open projects, and linking is what makes a project's next action and last activity readable at all. `when` accepts `오늘` / `내일` / `모레`, `today` / `tomorrow` / `tmr` (any capitalisation), `2026-08-15`, `08-15`, or `08/15`; defaults to today. `cal` also puts it in the calendar, and is off unless you ask |
 | `/done <numbers> [when]` | Complete items by their listed number — one or several (`3` or `3,5`). `when` picks the day, or `overdue` for the backlog; defaults to today |
 | `/delete <numbers> [when]` | Move items to Notion's trash by number — recoverable there. Takes `when` the same way, `overdue` included |
+| `/cleanup [numbers] [cancel\|delete]` | Agenda rows copied from the calendar whose event is gone (moved to another day or cancelled). Without numbers, lists them; with numbers, marks those Canceled (default) or moves them to the trash. The list also comes every Saturday at 09:50, and is only a suggestion: nothing changes until you pick |
 | `/change <numbers> [day] [at] [category] [priority] [project] [name] [from]` | Change what an item is or when it is — any combination of day, time, category, priority, project and title in one edit. The time is what orders an item within its day; priority never reorders it, so the numbers stay put. `at`, `priority` and `project` take `none` to clear the value; `name` takes one item at a time. `from` picks the list the numbers came off, `overdue` included |
 | `/overdue` | Overdue, unfinished items — numbered, so they can be cleared |
 | `/build summary` · `open` · `costs [month]` · `tools` · `spend <tool> <amount> [month] [note]` · `log <project>` · `status <project> <status>` | The last seven days of every open project; what is open in each; the cost report for a month (last month by default); the tools as they stand, a month each; a usage charge recorded in Build Spend; one project's day so far, as tonight's post will say it; set a project's status in Notion (a Done one can be reopened). Typed inside a project's forum post, they answer in that post |
 | `/brief` | Run the daily brief now |
+| `/ops` | Is the bot actually running? Each scheduled job's last run (✅ sent, 💤 quiet, ❌ failed, with its duration), its last success when the last run failed, and its next run; the instance (host, commit, pid, uptime); and which features are on. Answered only to you. See [Is it quiet or broken?](#is-it-quiet-or-broken) |
 | `/ask <question>` | Ask alliegent what it thinks, from any channel. It answers where it was asked, from that channel's own reports — costs and project status in `#build`, the snapshot and plan in `#assets`, sales in `#karrot`, the day anywhere else — and from the last two weeks of messages in every channel but `#mood`, and gives a view first, then the reasons. It has no tools and writes nothing |
 | `/assets show` · `/assets trend` · `/assets plan` · `/assets gain <amount> [month]` · `/assets retirement` | Latest snapshot with what changed, the recent history, the latest snapshot against the month it is heading for, a realised gain on foreign shares recorded against the year's allowance, and income after retirement in won a month |
 | `/karrot …` | Second-hand listings: `list`, `add`, `sold`, `sent`, `paid`, `spent`, `bought`, `sales`, `summary` |
@@ -307,7 +309,11 @@ Cost is kept down deliberately. PDF text is extracted on the server with `pypdf`
 
 Answers are read as a **reply to the quiz message**, which is how they are told apart from new lesson material posted while a quiz is open. Numbered lines land on their numbers, plain lines fill in order, and a skipped number stays empty rather than shifting every later answer onto the wrong question.
 
-Spaced repetition, the pre-lesson review and the monthly mistake report are the second phase; the Reviews database records every result from the start so they will have history to work from.
+**Earlier phrases come back on a schedule.** Each evening the Reviews history is read and every phrase gets a next date by a fixed rule, with no model involved: 1 day after it was asked, then 3, 7 and 21 days for each Correct answer in a row. A Missed answer starts it over at 1 day; Close keeps the current gap without growing it. A quiz left unanswered changes nothing. The quiz is three questions from today's lesson and two due reviews, most overdue first, each side topping up the other when it runs short; reviews are marked 🔁. The schedule is recomputed rather than stored, so editing a result in Notion moves the phrase too.
+
+On days without a lesson a short review-only quiz of up to two due phrases goes out, and nothing at all otherwise. `english_review_without_lesson = false` under `[schedule]` makes those days silent again, leaving due reviews for the next lesson's quiz.
+
+The pre-lesson review and the monthly mistake report are still to come.
 
 ## Mood check-in
 
@@ -353,7 +359,27 @@ Put the key in `.env` as `MOOD_BACKUP_KEY`, and keep a second copy somewhere oth
 uv run python -m alliegent.mood restore /Volumes/Backup/alliegent-mood/mood-2026-10-18.db.enc restored.db
 ```
 
-**What may leave the machine.** Nothing, as built: no part of `#mood` calls a model. The rule if one is ever added is that only scores and one-line notes may be sent; long entries and transcripts stay in `mood.db`. `/talk` is for carrying elsewhere by hand, so it follows the same rule. Mentioning the bot in `#mood` is still a check-in, so nothing written there goes to the chat agent.
+**The small state files ride along.** `data/calendar_imported.json` (so a row deleted in Notion is not imported again) and `data/ask_threads.json` (so a reply still continues an `/ask` answer) live only on the Mac mini too. Each week they are sealed into one more file in the same folder, `state-YYYY-MM-DD.json.enc`, with the same key and the same eight-week rotation. Losing them would not lose anything personal: deleted calendar rows would come back once and follow-ups would start afresh. A file that does not exist yet is left out.
+
+**Rehearse a restore** once after setting this up, and again after changing the key or the disk. It reads the newest backups and writes nothing:
+
+```bash
+uv run python -m alliegent.state_backup check /Volumes/Backup/alliegent-mood
+# mood: mood-2026-12-13.db.enc — 58 check-ins, last 2026-12-13
+# state: state-2026-12-13.json.enc — calendar_imported.json (212 entries), ask_threads.json (14 entries)
+```
+
+It exits non-zero when either backup is missing or cannot be decrypted, which is usually a key that does not match the one in `.env` or the password manager. To actually restore, stop the bot first (it holds both files in memory and would write its own copy back), decrypt into a new folder, and copy what you need into `data/`:
+
+```bash
+launchctl bootout gui/$(id -u)/com.alliegent.bot
+uv run python -m alliegent.state_backup restore /Volumes/Backup/alliegent-mood/state-2026-12-13.json.enc /tmp/restore
+uv run python -m alliegent.mood restore /Volumes/Backup/alliegent-mood/mood-2026-12-13.db.enc /tmp/restore/mood.db
+cp /tmp/restore/* data/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.alliegent.bot.plist
+```
+
+**What may leave the machine.** Nothing, as built: no part of `#mood` calls a model. The rule if one is ever added is that only scores and one-line notes may be sent; long entries and transcripts stay in `mood.db`. `/talk` is for carrying elsewhere by hand, so it follows the same rule. Mentioning the bot in `#mood` is still a check-in, so nothing written there goes to the chat agent. The one exception is the weekly backup when `backup_dir` points at a synced folder such as iCloud Drive, which is how this setup runs: what leaves is the encrypted file, unreadable without `MOOD_BACKUP_KEY`.
 
 ## Assets
 
@@ -565,6 +591,28 @@ uv run python -m alliegent.cli config
 That output is safe to paste into a chat or an issue when asking why
 something is off.
 
+### Is it quiet or broken?
+
+The bot stays silent when there is nothing to say, which from the outside
+looks exactly like a bot that has stopped. Every scheduled run therefore
+leaves a row in a local SQLite ledger (`data/ops.db`, `[ops]` in
+`alliegent.toml`, kept 30 days): when it started, how long it took, and
+whether it **sent** something, stayed **quiet**, or **failed**. `/ops` reads
+it back. When Discord itself is what's down, the same report is available
+over SSH on the Mac mini:
+
+```bash
+uv run python -m alliegent.cli ops
+```
+
+Every failure notice ends with the instance that posted it
+(`host@commit pid N`), and `/ops` warns when another instance has run jobs
+since this one started — two copies of the bot each look healthy from inside.
+
+The ledger cannot report a process that is not running at all; an external
+heartbeat (a ping after the morning brief, alerting from outside Discord
+when it doesn't arrive) is the planned next step.
+
 ## Notes on the Notion API
 
 Pinned to version `2026-03-11`. Two things in recent versions break older examples:
@@ -606,6 +654,10 @@ uv run pytest
 ```bash
 uv run ruff check .
 ```
+
+### Dependency updates
+
+Dependabot (`.github/dependabot.yml`) opens a PR every Monday morning for `uv.lock` (minor and patch bumps grouped into one, majors one at a time) and once a month for the CI actions. Nothing merges by itself: CI runs ruff and pytest on each, and a merged one reaches the Mac mini like any other change, where the updater runs `uv sync` and the tests again before restarting. The actions in `ci.yml` are pinned to a commit SHA with the tag beside it, so a moved tag cannot change what CI runs; Dependabot updates the SHA and the comment together.
 
 ### Releases
 
