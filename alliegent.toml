@@ -29,6 +29,10 @@ incomplete_alert = ["14:00", "19:30"]
 # Prompt to plan the coming week, with what is already in it.
 weekly_planning_weekday = "sat"
 weekly_planning_time = "10:00"
+# Agenda rows copied from the calendar whose event is gone (moved to another
+# day, cancelled), listed for /cleanup. Nothing is changed by the list itself.
+calendar_cleanup_weekday = "sat"
+calendar_cleanup_time = "09:50"
 
 # Copies last week's Recurring rows onto the coming week. An empty time
 # disables a job; this one is off because nothing repeats weekly yet. Tick
@@ -155,3 +159,6 @@ days = 14
 include_all_day = false
 # Every key ever imported, so a row deleted in Notion is not brought back.
 imported_path = "data/calendar_imported.json"
+# The last cleanup list shown (Saturday's, or /cleanup's), which /cleanup N
+# picks from, so acting on one number does not renumber the rest.
+cleanup_path = "data/calendar_cleanup.json"

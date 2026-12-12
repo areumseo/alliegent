@@ -1107,6 +1107,46 @@ def _register(bot: AlliegentBot) -> None:
         )
 
     @tree.command(
+        name="cleanup",
+        description="Calendar rows whose event is gone: list them, or cancel/delete by number",
+    )
+    @app_commands.describe(
+        numbers="Number(s) from the cleanup list, e.g. 1 or 1,3. Leave out to show the list",
+        action="cancel (default) marks them Canceled; delete moves them to Notion's trash",
+    )
+    @app_commands.choices(action=[
+        app_commands.Choice(name="cancel", value="cancel"),
+        app_commands.Choice(name="delete", value="delete"),
+    ])
+    async def cleanup_cmd(
+        interaction: discord.Interaction, numbers: str | None = None,
+        action: str = "cancel",
+    ) -> None:
+        from ..calendar_cleanup import apply
+
+        await interaction.response.defer()
+        if not numbers or not numbers.strip():
+            message = await bot.jobs.calendar_cleanup()
+            await interaction.followup.send(
+                message or "✨ Nothing to clean up: every calendar row still has its event."
+            )
+            return
+        # "1,3 delete" typed into one field, as with /done's day.
+        numbers, trailing = split_numbers_and_when(numbers)
+        if trailing.strip().casefold() in {"delete", "cancel"}:
+            action = trailing.strip().casefold()
+        elif trailing:
+            await interaction.followup.send(f"⚠️ Not a number: {trailing!r}")
+            return
+        try:
+            wanted = parse_numbers(numbers)
+        except ValueError as exc:
+            await interaction.followup.send(f"⚠️ {exc}")
+            return
+        path = bot.config.calendar_import.resolved_cleanup_path
+        await interaction.followup.send(await apply(bot.agenda, path, wanted, action))
+
+    @tree.command(
         name="change",
         description="Change an item's day, time, category, priority, project or name",
     )

@@ -41,6 +41,7 @@ JOBS = (
     "buildcosts",
     "buildtools",
     "calendarimport",
+    "calendarcleanup",
 )
 
 # Diagnostics rather than jobs: they report on the setup instead of producing
@@ -62,6 +63,7 @@ JOB_CHANNEL = {
     "buildcosts": "build",
     "buildtools": "build",
     "calendarimport": "agenda",
+    "calendarcleanup": "agenda",
 }
 
 
@@ -448,6 +450,9 @@ async def _run(name: str, commit: bool, send: bool) -> int:
                 print("(preview only — pass --commit to actually add the rows)\n")
                 if message is None:
                     print("Nothing new to add from the calendar.")
+        elif name == "calendarcleanup":
+            # Lists only; saves the numbered list /cleanup N picks from.
+            message = await jobs.calendar_cleanup()
         elif name == "scaffold":
             message = await jobs.week_scaffold(commit=commit)
             if not commit:
