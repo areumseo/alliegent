@@ -27,7 +27,7 @@ The Discord bot and the job scheduler share a single asyncio loop, so the whole 
 | Weekly review | Sun 21:00 | Completion stats for the past week as a review draft |
 | Mood week | Sun 21:30 | The last seven days in `#mood`: each day's score beside what the agenda got done, the average against the week before, and words that came up in more than one note. Silent on a week with no check-ins |
 | Mood cleanup | 04:30 daily | Clears long entries and transcripts older than 14 days (`[mood] raw_retention_days`); scores and notes stay |
-| Mood backup | Sun 22:00 | An encrypted copy of `mood.db` on the external disk. Says so in `#mood` when the disk is not connected. Off unless `[mood] backup_dir` is set |
+| Mood backup | Sun 22:00 | An encrypted copy of `mood.db` on the external disk, with `data/calendar_imported.json` and `data/ask_threads.json` sealed beside it. Says so in `#mood` when the disk is not connected. Off unless `[mood] backup_dir` is set |
 | Mood check-in | 21:00 daily | One question in `#mood`. Silent on a day already checked in or already asked. Off unless `DISCORD_MOOD_CHANNEL_ID` is set |
 
 The evening alert stays silent when there is nothing pending. A daily "all clear" ping trains you to ignore the channel, so only the morning brief is unconditional — and it distinguishes a day you finished from a day with nothing on it, rather than reporting both as empty.
@@ -357,7 +357,27 @@ Put the key in `.env` as `MOOD_BACKUP_KEY`, and keep a second copy somewhere oth
 uv run python -m alliegent.mood restore /Volumes/Backup/alliegent-mood/mood-2026-10-18.db.enc restored.db
 ```
 
-**What may leave the machine.** Nothing, as built: no part of `#mood` calls a model. The rule if one is ever added is that only scores and one-line notes may be sent; long entries and transcripts stay in `mood.db`. `/talk` is for carrying elsewhere by hand, so it follows the same rule. Mentioning the bot in `#mood` is still a check-in, so nothing written there goes to the chat agent.
+**The small state files ride along.** `data/calendar_imported.json` (so a row deleted in Notion is not imported again) and `data/ask_threads.json` (so a reply still continues an `/ask` answer) live only on the Mac mini too. Each week they are sealed into one more file in the same folder, `state-YYYY-MM-DD.json.enc`, with the same key and the same eight-week rotation. Losing them would not lose anything personal: deleted calendar rows would come back once and follow-ups would start afresh. A file that does not exist yet is left out.
+
+**Rehearse a restore** once after setting this up, and again after changing the key or the disk. It reads the newest backups and writes nothing:
+
+```bash
+uv run python -m alliegent.state_backup check /Volumes/Backup/alliegent-mood
+# mood: mood-2026-12-13.db.enc — 58 check-ins, last 2026-12-13
+# state: state-2026-12-13.json.enc — calendar_imported.json (212 entries), ask_threads.json (14 entries)
+```
+
+It exits non-zero when either backup is missing or cannot be decrypted, which is usually a key that does not match the one in `.env` or the password manager. To actually restore, stop the bot first (it holds both files in memory and would write its own copy back), decrypt into a new folder, and copy what you need into `data/`:
+
+```bash
+launchctl bootout gui/$(id -u)/com.alliegent.bot
+uv run python -m alliegent.state_backup restore /Volumes/Backup/alliegent-mood/state-2026-12-13.json.enc /tmp/restore
+uv run python -m alliegent.mood restore /Volumes/Backup/alliegent-mood/mood-2026-12-13.db.enc /tmp/restore/mood.db
+cp /tmp/restore/* data/
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.alliegent.bot.plist
+```
+
+**What may leave the machine.** Nothing, as built: no part of `#mood` calls a model. The rule if one is ever added is that only scores and one-line notes may be sent; long entries and transcripts stay in `mood.db`. `/talk` is for carrying elsewhere by hand, so it follows the same rule. Mentioning the bot in `#mood` is still a check-in, so nothing written there goes to the chat agent. The one exception is the weekly backup when `backup_dir` points at a synced folder such as iCloud Drive, which is how this setup runs: what leaves is the encrypted file, unreadable without `MOOD_BACKUP_KEY`.
 
 ## Assets
 
@@ -610,6 +630,10 @@ uv run pytest
 ```bash
 uv run ruff check .
 ```
+
+### Dependency updates
+
+Dependabot (`.github/dependabot.yml`) opens a PR every Monday morning for `uv.lock` (minor and patch bumps grouped into one, majors one at a time) and once a month for the CI actions. Nothing merges by itself: CI runs ruff and pytest on each, and a merged one reaches the Mac mini like any other change, where the updater runs `uv sync` and the tests again before restarting. The actions in `ci.yml` are pinned to a commit SHA with the tag beside it, so a moved tag cannot change what CI runs; Dependabot updates the SHA and the comment together.
 
 ### Releases
 

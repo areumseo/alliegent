@@ -536,6 +536,25 @@ class Jobs:
             )
             return
         log.info("mood backup written")
+        # The small state files under data/ ride along: same folder, key and
+        # rotation. A failure here is said, but does not undo the mood backup.
+        from . import state_backup
+
+        try:
+            written = await asyncio.to_thread(
+                state_backup.backup_state,
+                state_backup.state_files(self.config),
+                folder,
+                key,
+                self.today(),
+                keep=self.config.mood.backup_keep,
+            )
+        except (OSError, mood.BackupSkipped) as exc:
+            log.exception("state backup failed")
+            await self.notify(f"⚠️ State backup failed: {type(exc).__name__}.", "mood")
+            return
+        if written is not None:
+            log.info("state backup written")
 
     async def run_bonus_rollover(self) -> None:
         if self.assets is None:
