@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 import discord
@@ -16,7 +17,8 @@ log = logging.getLogger(__name__)
 
 
 async def handle_message(bot: AlliegentBot, message: discord.Message) -> None:
-    """A reply to a quiz is answers; anything else is lesson material."""
+    """A reply to a quiz is answers, a message starting with "?" is a question,
+    and anything else is lesson material."""
     from .. import english as eng
 
     api_key = bot.secrets.anthropic_api_key
@@ -31,6 +33,11 @@ async def handle_message(bot: AlliegentBot, message: discord.Message) -> None:
             await _grade_quiz(bot, message, pending)
             return
 
+    question = eng.practice_request(message.content)
+    if question is not None and not message.attachments:
+        await _answer_practice(bot, message, api_key, question)
+        return
+
     async with message.channel.typing():
         try:
             await _ingest_lesson(bot, message, api_key)
@@ -39,6 +46,37 @@ async def handle_message(bot: AlliegentBot, message: discord.Message) -> None:
             await message.reply(
                 f"⚠️ Could not read that lesson: {exc}", mention_author=False
             )
+
+
+async def _answer_practice(
+    bot: AlliegentBot, message: discord.Message, api_key: str, question: str
+) -> None:
+    """Correct a sentence or answer "how do I say", and keep what is worth
+    practising for the evening quiz."""
+    from .. import english as eng
+
+    if not question:
+        await message.reply(
+            "Write the sentence after the ?, or ask how to say something — "
+            "e.g. `? I am boring today` or `? 약속을 미루다 영어로?`",
+            mention_author=False,
+        )
+        return
+    async with message.channel.typing():
+        try:
+            notes = await eng.correct(api_key, question)
+        except eng.EnglishUnavailable as exc:
+            log.error("english correction failed: %s", exc)
+            await message.reply(f"⚠️ Could not answer that: {exc}", mention_author=False)
+            return
+        day = eng.practice_day(
+            datetime.now(bot.config.tz), bot.config.schedule.english_quiz
+        )
+        if notes["expressions"] or notes["mistakes"]:
+            lesson_id = await bot.english.practice_lesson(day)
+            await bot.english.add_to_lesson(lesson_id, notes)
+    for part in reports.chunk(eng.practice_message(notes, day, bot.today())):
+        await message.reply(part, mention_author=False)
 
 
 async def _ingest_lesson(bot: AlliegentBot, message: discord.Message, api_key: str) -> None:

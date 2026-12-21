@@ -446,3 +446,94 @@ async def test_a_review_only_quiz_is_short():
     _, jobs, sent = review_setup([], old, reviews, alone=True)
     await jobs.run_english_quiz()
     assert "**2.**" in sent[0][0] and "**3.**" not in sent[0][0]
+
+
+# -- questions between lessons -----------------------------------------------
+
+
+def test_a_question_starts_with_a_question_mark():
+    assert E.practice_request("? I am boring today") == "I am boring today"
+    assert E.practice_request("  ?약속을 미루다 영어로?") == "약속을 미루다 영어로?"
+
+
+def test_notes_without_the_prefix_are_still_a_lesson():
+    """Pasted lesson notes are plain text too; only the prefix makes a question."""
+    assert E.practice_request("We talked about weekend plans?") is None
+
+
+def test_a_correction_before_the_quiz_goes_into_tonights():
+    from datetime import datetime
+
+    assert E.practice_day(datetime(2026, 9, 15, 20, 29), "20:30") == DAY
+
+
+def test_a_correction_after_the_quiz_waits_for_tomorrows():
+    from datetime import datetime
+
+    assert E.practice_day(datetime(2026, 9, 15, 20, 30), "20:30") == DAY + timedelta(days=1)
+
+
+def test_the_reply_says_when_a_kept_phrase_will_be_asked():
+    notes = {"reply": "I'm bored today.", "expressions": [{"phrase": "bored"}], "mistakes": []}
+    assert "tonight's quiz" in E.practice_message(notes, DAY, DAY)
+    assert "tomorrow's quiz" in E.practice_message(notes, DAY + timedelta(days=1), DAY)
+
+
+def test_nothing_kept_means_no_promise_of_a_quiz():
+    notes = {"reply": "That's natural already.", "expressions": [], "mistakes": []}
+    assert E.practice_message(notes, DAY, DAY) == "That's natural already."
+
+
+async def test_a_correction_returns_the_reply_and_at_most_two_phrases(monkeypatch):
+    import json
+
+    payload = {
+        "reply": "I'm bored today.",
+        "expressions": [
+            {"phrase": f"p{i}", "context": "상황", "meaning_ko": "뜻"} for i in range(4)
+        ],
+        "mistakes": [
+            {"my_sentence": "I am boring today", "corrected": "I'm bored today",
+             "error_type": "Vocabulary"}
+        ],
+    }
+
+    async def fake_ask(api_key, system, content, max_tokens):
+        return json.dumps(payload)
+
+    monkeypatch.setattr(E, "_ask", fake_ask)
+    notes = await E.correct("key", "I am boring today")
+    assert notes["reply"] == "I'm bored today."
+    assert [e["phrase"] for e in notes["expressions"]] == ["p0", "p1"]
+    assert notes["mistakes"][0]["error_type"] == "Vocabulary"
+
+
+async def test_the_first_correction_of_the_day_makes_a_practice_row():
+    client, jobs, _ = quiz_setup([], [])
+    lesson_id = await jobs.english.practice_lesson(DAY)
+    ds, props = client.created[0]
+    assert ds == "ds_lessons"
+    assert props["Topic"]["rich_text"][0]["text"]["content"] == E.PRACTICE_TOPIC
+    assert lesson_id
+
+
+async def test_later_corrections_share_the_days_practice_row():
+    client, jobs, _ = quiz_setup([lesson_page("P1", "2026-09-15", E.PRACTICE_TOPIC)], [])
+    assert await jobs.english.practice_lesson(DAY) == "P1"
+    assert client.created == []
+
+
+async def test_a_practice_row_already_quizzed_is_not_reused():
+    client, jobs, _ = quiz_setup(
+        [lesson_page("P1", "2026-09-15", E.PRACTICE_TOPIC, quizzed=True)], []
+    )
+    assert await jobs.english.practice_lesson(DAY) != "P1"
+
+
+async def test_corrections_reach_the_evening_quiz_on_a_day_without_a_lesson():
+    _, jobs, sent = quiz_setup(
+        [lesson_page("P1", "2026-09-15", E.PRACTICE_TOPIC)],
+        [expression_page("X1", "P1", "be bored", "수업이 너무 지루했어요. 뭐라고 말할까요?")],
+    )
+    await jobs.run_english_quiz()
+    assert "수업이 너무 지루했어요" in sent[0][0]

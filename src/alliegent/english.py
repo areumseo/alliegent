@@ -34,7 +34,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import httpx
 
@@ -67,6 +67,12 @@ ERROR_TYPES = (
 RESULTS = ("Correct", "Close", "Missed")
 
 URL_PATTERN = re.compile(r"https?://\S+")
+
+# A message starting with this is a question for the bot, not lesson notes.
+PRACTICE_PREFIX = "?"
+# Corrections asked between lessons are kept under one lesson row a day with
+# this topic, so they reach the evening quiz the same way a lesson does.
+PRACTICE_TOPIC = "Practice"
 
 
 class EnglishUnavailable(RuntimeError):
@@ -434,6 +440,85 @@ async def grade(
     return out
 
 
+CORRECT_SYSTEM = """\
+A Korean learner of English asks for help between lessons. The message is
+one of two things, or both:
+- English they wrote or want to say. Correct it to natural, everyday English.
+- A question in Korean about how to say something. Give the natural English.
+
+Reply with one JSON object and nothing else:
+
+{
+  "reply": "what the learner sees: the corrected or natural English first,
+            then at most two short sentences on why, in English",
+  "expressions": [
+    {
+      "phrase": "an expression worth practising from your answer",
+      "meaning_ko": "what it means, in natural Korean",
+      "context": "one or two sentences in Korean setting up a situation where
+                  the phrase is what you would say",
+      "my_attempt": "what the learner wrote, if they tried it in English, else empty",
+      "tutor_version": "the natural version you gave"
+    }
+  ],
+  "mistakes": [
+    {
+      "my_sentence": "the learner's sentence as they wrote it",
+      "corrected": "the corrected sentence",
+      "error_type": "one of: Grammar, Vocabulary, Collocation, Preposition,
+                     Tense, Word order, Pronunciation, Other"
+    }
+  ]
+}
+
+Rules:
+- If the English was already natural, say so in the reply and leave both
+  lists empty. Do not invent a correction to have something to say.
+- One or two expressions at most: the ones worth remembering, not every word.
+- A mistake entry only for English the learner actually wrote.
+- The context is a quiz question for later, so it must not give the answer
+  away. Describe the situation, not the meaning, never refer to "this
+  expression", and end with a plain question such as "뭐라고 말할까요?".
+"""
+
+
+async def correct(api_key: str, text: str) -> dict:
+    """A correction or a "how do I say" answer, with what to keep for review."""
+    raw = await _ask(api_key, CORRECT_SYSTEM, [{"type": "text", "text": text}], 1500)
+    data = _json_object(raw)
+    notes = clean_extraction(data)
+    notes["expressions"] = notes["expressions"][:2]
+    notes["reply"] = str(data.get("reply") or "").strip()
+    if not notes["reply"]:
+        raise EnglishUnavailable("the model returned no answer")
+    return notes
+
+
+def practice_request(text: str) -> str | None:
+    """The question in a message that starts with "?", or None for anything else.
+
+    The prefix is what tells a question apart from pasted lesson notes, which
+    are plain text too. Guessing from length or language would sometimes file
+    a tutor's notes as a question, or a question as a lesson.
+    """
+    stripped = text.strip()
+    if not stripped.startswith(PRACTICE_PREFIX):
+        return None
+    return stripped[len(PRACTICE_PREFIX):].strip()
+
+
+def practice_day(now: datetime, quiz_time: str) -> date:
+    """The quiz a correction made now should be asked in.
+
+    Tonight's, until the evening quiz has gone out; after that, tomorrow's,
+    since tonight's has already been sent and is not sent again.
+    """
+    hour, minute = (int(part) for part in quiz_time.split(":"))
+    if (now.hour, now.minute) >= (hour, minute):
+        return now.date() + timedelta(days=1)
+    return now.date()
+
+
 def split_answers(text: str, count: int) -> list[str]:
     """Numbered answers out of one message; unnumbered lines fill in order.
 
@@ -591,7 +676,11 @@ class EnglishService:
             },
         )
         lesson_id = lesson["id"]
+        await self.add_to_lesson(lesson_id, notes)
+        return lesson_id, len(notes["expressions"]), len(notes["mistakes"])
 
+    async def add_to_lesson(self, lesson_id: str, notes: dict) -> None:
+        """Store expressions and corrections under a lesson."""
         expressions_ds = await self._source("expressions")
         for item in notes["expressions"]:
             await self._client.create_page(
@@ -617,7 +706,26 @@ class EnglishService:
                     "Error Type": n.select(item["error_type"]),
                 },
             )
-        return lesson_id, len(notes["expressions"]), len(notes["mistakes"])
+
+    async def practice_lesson(self, day: date) -> str:
+        """The day's practice row, made on first use.
+
+        One already quizzed is not reused: its quiz has been sent, so anything
+        added to it now would never be asked.
+        """
+        for lesson in await self.lessons_on(day):
+            if lesson.topic == PRACTICE_TOPIC and not lesson.quizzed:
+                return lesson.id
+        page = await self._client.create_page(
+            await self._source("lessons"),
+            {
+                "Name": n.title(PRACTICE_TOPIC),
+                "Date": n.date_prop(day),
+                "Topic": n.rich_text(PRACTICE_TOPIC),
+                "Quizzed": n.checkbox(False),
+            },
+        )
+        return page["id"]
 
     async def attach_reference(self, lesson_id: str, url_value: str) -> None:
         await self._client.update_page(lesson_id, {"Source URL": n.url(url_value)})
@@ -747,6 +855,15 @@ def saved_message(topic: str, expressions: int, mistakes: int, sources: list[str
             "_Quiz this evening._" if expressions else "_Nothing to quiz on from this one._",
         ]
     )
+
+
+def practice_message(notes: dict, day: date, today: date) -> str:
+    kept = len(notes["expressions"])
+    out = [notes["reply"]]
+    if kept:
+        when = "tonight's quiz" if day == today else "tomorrow's quiz"
+        out += ["", f"_Saved {kept} expression(s) for {when}._"]
+    return "\n".join(out)
 
 
 def quiz_message(
