@@ -73,7 +73,7 @@ class AlliegentBot(discord.Client):
         self.ask_threads = ask_module.Threads()
         self._tasks: set[asyncio.Task[None]] = set()
         self.chat = (
-            ChatAgent(secrets.anthropic_api_key, agenda, config, secrets)
+            ChatAgent(secrets.anthropic_api_key, agenda, config, secrets, projects)
             if chat_on
             else None
         )

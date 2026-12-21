@@ -57,6 +57,13 @@ something, or the reverse.
 You cannot change an item's date; say so if asked, and suggest doing it in
 Notion.
 
+When adding an item, fill time, category, priority and project only with what
+the person actually said; never guess them. Leave category out unless they
+named one: it is then inferred from how the same activity was filed before.
+If the add result says a value was left empty, tell the person which one and
+why. If they give no day, use today and say so. If the day is unclear, or
+reads as a day that has already passed, ask before adding.
+
 Two different places things go. Something happening at a set time — an
 appointment, a class, a meeting — is a calendar event: use add_calendar_event.
 Something to get done, with or without a day attached, is an agenda item: use
@@ -94,12 +101,35 @@ TOOLS = [
     },
     {
         "name": "add_item",
-        "description": "Add a new item to the agenda on a given date.",
+        "description": (
+            "Add a new item to the agenda on a given date. Optional fields only "
+            "when the person said them; values not in the database are left "
+            "empty and reported back."
+        ),
         "input_schema": {
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "What to add."},
                 "day": {"type": "string", "description": "The date as YYYY-MM-DD."},
+                "time": {
+                    "type": "string",
+                    "description": "Time of day as HH:MM, 24-hour, if one was given.",
+                },
+                "category": {
+                    "type": "string",
+                    "description": (
+                        "A category the person named. Left out, it is inferred "
+                        "from past entries."
+                    ),
+                },
+                "priority": {
+                    "type": "string",
+                    "description": "A priority the person named, e.g. High / Medium / Low.",
+                },
+                "project": {
+                    "type": "string",
+                    "description": "The name of an open project the item belongs to.",
+                },
             },
             "required": ["title", "day"],
         },
@@ -168,9 +198,11 @@ class ChatAgent:
         agenda: AgendaService,
         config: Config,
         secrets=None,
+        projects=None,
     ) -> None:
         self._api_key = api_key
         self._agenda = agenda
+        self._projects = projects
         self._config = config
         self._secrets = secrets
         self._history: dict[int, list[dict]] = {}
@@ -200,12 +232,7 @@ class ChatAgent:
                 )
 
             if name == "add_item":
-                day = date.fromisoformat(args["day"])
-                item = await self._agenda.add_item(
-                    args["title"], day, infer_category=True
-                )
-                filed = f" (filed under {item.category})" if item.category else ""
-                return f"Added '{item.title}' on {day.isoformat()}{filed}."
+                return await self._add_item(args)
 
             if name == "add_calendar_event":
                 if self._secrets is None:
@@ -265,6 +292,81 @@ class ChatAgent:
             return f"That failed: {type(exc).__name__}: {exc}"
 
         return f"Unknown tool: {name}"
+
+    async def _add_item(self, args: dict) -> str:
+        """The add_item tool: /add's fields, checked the way /add checks them.
+
+        A category, priority or project that the database does not have is
+        left empty rather than created or refused: the item still goes in,
+        and the result says what was dropped so the reply can say it too.
+        """
+        from .integrations.discord_bot import time_in_title
+
+        title = args["title"]
+        day = date.fromisoformat(args["day"])
+        if day < self._today():
+            return (
+                f"Not added: {day.isoformat()} has already passed. "
+                "Ask which day they meant."
+            )
+        raw_time = (args.get("time") or "").strip()
+        if raw_time:
+            try:
+                at = time.fromisoformat(raw_time)
+            except ValueError:
+                return f"Not added: {raw_time!r} is not a time as HH:MM. Ask for the time."
+        else:
+            # "Cafe shift 11AM": the time typed into the title counts, as on /add.
+            at = time_in_title(title)
+
+        dropped: list[str] = []
+
+        async def pick(kind: str, wanted: str | None, names_of) -> str | None:
+            if not wanted:
+                return None
+            names = await names_of()
+            found = _match(wanted, names)
+            if found is None:
+                known = ", ".join(names) or "none"
+                dropped.append(
+                    f"{kind} {wanted!r} is not in the database, so {kind} was left "
+                    f"empty (options: {known})"
+                )
+            return found
+
+        category = await pick("Category", args.get("category"), self._agenda.category_names)
+        priority = await pick("Priority", args.get("priority"), self._agenda.priority_names)
+        project = None
+        if args.get("project"):
+            if self._projects is None:
+                dropped.append("there is no projects database, so Project was left empty")
+            else:
+                try:
+                    project = await self._projects.find(args["project"])
+                except ValueError as exc:
+                    dropped.append(f"{exc} Project was left empty")
+
+        item = await self._agenda.add_item(
+            title,
+            day,
+            at=at,
+            category=category,
+            # Inferred only when none was asked for: one that was named and
+            # turned out not to exist is a decision, not a gap to fill.
+            infer_category=not args.get("category"),
+            priority=priority,
+            project_id=project.id if project else None,
+        )
+        when = day.isoformat() + (f" at {at.strftime('%H:%M')}" if at else "")
+        filed = [f"filed under {item.category}"] if item.category else []
+        if item.priority:
+            filed.append(f"priority {item.priority}")
+        if project:
+            filed.append(f"project {project.title}")
+        out = f"Added '{item.title}' on {when}" + (f" ({', '.join(filed)})" if filed else "") + "."
+        if dropped:
+            out += " Tell the person: " + "; ".join(dropped) + "."
+        return out
 
     async def respond(self, channel_id: int, text: str) -> str:
         from anthropic import AsyncAnthropic
@@ -335,6 +437,17 @@ def strip_mentions(text: str, bot_id: int) -> str:
     for form in (f"<@{bot_id}>", f"<@!{bot_id}>"):
         text = text.replace(form, " ")
     return " ".join(text.split())
+
+
+def _match(wanted: str, names: list[str]) -> str | None:
+    """The database's own spelling of a typed value, ignoring case and
+    hyphens as /add does; None when it has no such value."""
+
+    def norm(text: str) -> str:
+        return " ".join(text.strip().casefold().replace("-", " ").split())
+
+    key = norm(wanted)
+    return next((name for name in names if norm(name) == key), None)
 
 
 def _state(item) -> str:
