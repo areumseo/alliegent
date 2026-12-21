@@ -173,3 +173,14 @@ cleanup_path = "data/calendar_cleanup.json"
 # (sent / quiet / failed, with its duration), kept 30 days. Relative to the
 # repository root; data/ is gitignored and survives the updater's reset.
 db_path = "data/ops.db"
+
+[nl]
+# Natural-language input: a plain sentence in #agenda (or a mention elsewhere)
+# becomes a preview with Add / Cancel buttons; nothing is written until Add.
+# The model only reads the sentence into fields; /add's own code writes the row.
+enabled = true
+model = "claude-haiku-5-5"
+max_chars = 300
+preview_minutes = 60
+seen_path = "data/nl_seen.json"
+pending_path = "data/nl_pending.json"

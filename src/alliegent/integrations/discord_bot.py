@@ -20,7 +20,7 @@ from ..agenda import AgendaService, Project, ProjectService
 from ..chat import ChatAgent, strip_mentions
 from ..config import Config, Secrets
 from ..jobs import Jobs
-from . import discord_english, discord_mood
+from . import discord_english, discord_mood, discord_nl
 from .calendar import make_range_source, make_source
 from .discord_common import _deliver, parse_day
 
@@ -45,6 +45,7 @@ class AlliegentBot(discord.Client):
         mood=None,
         guild_id: int = 0,
         enable_chat: bool = True,
+        ledger=None,
     ) -> None:
         # message_content is a privileged intent, needed to read what someone
         # says when they mention the bot. It has to be enabled in the Discord
@@ -75,6 +76,13 @@ class AlliegentBot(discord.Client):
         self.chat = (
             ChatAgent(secrets.anthropic_api_key, agenda, config, secrets)
             if chat_on
+            else None
+        )
+        # Plain sentences read as requests (#agenda, or a mention anywhere).
+        # Same switch as chat: it needs the key and the message-content intent.
+        self.nl = (
+            discord_nl.NLInput(self, secrets.anthropic_api_key, ledger)
+            if chat_on and config.nl.enabled
             else None
         )
         self.jobs = Jobs(
@@ -141,7 +149,17 @@ class AlliegentBot(discord.Client):
                 await self._ask_followup(message, turns)
                 return
 
-        if self.chat is None or self.user is None:
+        if self.user is None:
+            return
+        # Natural language first: a line in #agenda, or a mention, that asks
+        # to add or list tasks is read and previewed there. Anything it does
+        # not take (other requests, when mentioned) goes on to chat.
+        if self.nl is not None:
+            text = strip_mentions(message.content, self.user.id)
+            if await self.nl.handle(message, text):
+                return
+
+        if self.chat is None:
             return
         if message.author.bot or not self.user.mentioned_in(message):
             return
@@ -161,6 +179,17 @@ class AlliegentBot(discord.Client):
                 reply = f"⚠️ Something went wrong: {type(exc).__name__}"
         for part in reports.chunk(reply):
             await message.reply(part, mention_author=False)
+
+    async def on_interaction(self, interaction: discord.Interaction) -> None:
+        """The buttons under a natural-language preview. Answered here rather
+        than by view callbacks, so a preview from before a restart answers
+        too (with "expired" once its time is up)."""
+        if self.nl is None or interaction.type != discord.InteractionType.component:
+            return
+        try:
+            await self.nl.on_component(interaction)
+        except Exception:
+            log.exception("preview button failed")
 
     async def ask(self, channel, question: str, turns=None) -> str:
         """An /ask answer for `channel`: its reports and the channels' recent
@@ -379,6 +408,54 @@ def time_in_title(title: str) -> time | None:
         )
     except ValueError:
         return None
+
+
+async def add_and_describe(
+    bot: AlliegentBot,
+    task: str,
+    day: date | None,
+    *,
+    at: time | None = None,
+    category: str | None = None,
+    infer_category: bool = False,
+    priority: str | None = None,
+    project: Project | None = None,
+    cal: bool = False,
+) -> str:
+    """Write one agenda row and say what was written.
+
+    The one place an item is added from Discord: /add calls it, and so does
+    the Add button under a natural-language preview, so both write the same
+    row and answer with the same line.
+    """
+    item = await bot.agenda.add_item(
+        task,
+        day,
+        at=at,
+        category=category,
+        infer_category=infer_category,
+        priority=priority,
+        project_id=project.id if project else None,
+    )
+
+    filed = f" · {item.category}" if item.category else ""
+    if item.priority:
+        filed += f" · {item.priority}"
+    if project:
+        filed += f" · {project.title}"
+    when_text = reports.fmt_date(day) if day else "no date"
+    if day and at:
+        when_text += f" {reports.fmt_time(at)}"
+    lines = [f"✅ Added — **{item.title}** ({when_text}{filed})"]
+
+    # Only when asked. Inferring it from the time looked right -- an item
+    # at an hour is what a calendar is for -- but most timed rows turn out
+    # to be shifts and classes already in the calendar, or chores that
+    # merely happen at a time, and every one of them had to be deleted
+    # twice. Saying `cal: True` is less work than that.
+    if cal and day:
+        lines.append(await _add_to_calendar(bot, item.title, day, at))
+    return "\n".join(lines)
 
 
 async def _add_to_calendar(
@@ -767,34 +844,18 @@ def _register(bot: AlliegentBot) -> None:
 
         # Guessing only fills a gap: a category typed out is a decision, and
         # history should not get a vote against it.
-        item = await bot.agenda.add_item(
+        text = await add_and_describe(
+            bot,
             task,
             day,
             at=clock,
             category=filed_as,
             infer_category=filed_as is None,
             priority=ranked,
-            project_id=belongs_to.id if belongs_to else None,
+            project=belongs_to,
+            cal=cal,
         )
-
-        filed = f" · {item.category}" if item.category else ""
-        if item.priority:
-            filed += f" · {item.priority}"
-        if belongs_to:
-            filed += f" · {belongs_to.title}"
-        when_text = reports.fmt_date(day)
-        if clock:
-            when_text += f" {reports.fmt_time(clock)}"
-        lines = [f"✅ Added — **{item.title}** ({when_text}{filed})"]
-
-        # Only when asked. Inferring it from the time looked right -- an item
-        # at an hour is what a calendar is for -- but most timed rows turn out
-        # to be shifts and classes already in the calendar, or chores that
-        # merely happen at a time, and every one of them had to be deleted
-        # twice. Saying `cal: True` is less work than that.
-        if cal:
-            lines.append(await _add_to_calendar(bot, item.title, day, clock))
-        await interaction.followup.send("\n".join(lines))
+        await interaction.followup.send(text)
 
     async def _category_options(
         interaction: discord.Interaction, current: str

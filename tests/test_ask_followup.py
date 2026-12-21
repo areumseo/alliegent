@@ -97,6 +97,8 @@ def make_bot(tmp_path, monkeypatch) -> AlliegentBot:
         secrets=Secrets(discord_channel_id=123, anthropic_api_key="sk-test"),
     )
     bot.ask_threads = ask.Threads(tmp_path / "t.json")
+    # These are about chat and /ask follow-ups; natural language has its own.
+    bot.nl = None
     monkeypatch.setattr(AlliegentBot, "user", property(lambda self: SimpleNamespace(
         id=999, mentioned_in=lambda m: True)))
     return bot

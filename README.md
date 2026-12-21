@@ -221,21 +221,30 @@ fly machine start <machine-id>
 
 ## Talking to it
 
-Mention the bot and it answers, using the same agenda underneath:
+**Adding and listing in plain words.** Write a line in `#agenda` — no mention, no command — and it is read as a request. Elsewhere, mention the bot.
+
+```
+내일 오후 3시 치과 예약 추가해줘
+우유 사야 해
+이번 주 뭐 남았어?
+```
+
+An add comes back as a preview with **Add** and **Cancel** and a category menu: `📌 치과 예약 — Tue 12/22 15:00 · Category: Personal (guessed) · Project: none`. Nothing is written until Add, which runs the same code as `/add`; Cancel, or no tap within an hour, does nothing. A question about the list ("이번 주 뭐 남았어?", "내일 일정 어때?", "밀린 거?", "날짜 없는 거?") is answered at once with the same lists the slash commands show.
+
+The model (Haiku 5.5) only reads the line into fields — intent, title, day, time, category, priority, project — under a JSON schema whose category, priority and project values are the ones Notion has right now, so it cannot invent one. Everything after that is code: words `/add` already knows (오늘, 내일, 08-15) are worked out by `/add`'s own parser; a day that has passed is asked about rather than written; a vague one ("주말쯤") is left blank and shown as written; a time with no day is asked about; no category means `/add`'s usual guess from history, marked "(guessed)". A task with no day at all goes in undated, and "날짜 없는 거 뭐 있어?" lists those. Each message is read once (`data/nl_seen.json`) and each preview acts once; previews waiting for a tap are kept in `data/nl_pending.json`, so one made before a restart still answers. Only the line and today's date go to the model — never another channel, and `#mood` never reaches this layer at all. How it went (added, canceled, expired, answered, asked back, failed) is counted in `/ops`, without the text. Settings are under `[nl]` in `alliegent.toml`; after changing the prompt, `uv run python -m alliegent.cli nleval` runs the fixed sentences in `tests/nl_cases.toml` against the model.
+
+Anything else in `#agenda` without a mention gets a pointer to the commands. **Mention the bot** for the rest, and the chat agent answers, using the same agenda underneath:
 
 ```
 @alliegent 내일 뭐 있지?
-@alliegent 장보기 내일 추가해줘
 @alliegent Diary 끝냈어
 ```
 
-It can read any day, list what's overdue, add items, mark them done, move them to Notion's trash, and create calendar events. Deleting is a trash move, not a hard delete — the row is recoverable in Notion, which is what makes it safe to expose. Changing an item's date is not exposed: a silently moved item is hard to notice and hard to undo, unlike a trashed one you can see in the trash.
-
-Tasks and events go to different places, and it decides which: something happening at a set time ("dentist at 3pm tomorrow") becomes a calendar event, while something to get done ("book a dentist appointment") becomes an agenda item. When a request could be either, it asks.
+It can read any day, list what's overdue, mark items done, move them to Notion's trash, and create calendar events. It does not add tasks itself: a mention asking to add one is read as above and previewed. Deleting is a trash move, not a hard delete — the row is recoverable in Notion, which is what makes it safe to expose. Changing an item's date is not exposed: a silently moved item is hard to notice and hard to undo, unlike a trashed one you can see in the trash.
 
 It answers in English whichever language you ask in, matching the rest of the Discord surface — but item titles are quoted back exactly as they appear in Notion, since a translated title no longer names the row it refers to.
 
-Only mentions trigger it. Replying to everything would talk over conversations and bill for the privilege. Context is kept per channel for about six exchanges, so follow-ups ("then move that one to Wednesday") resolve without repeating yourself.
+Outside `#agenda`, only mentions trigger it. Replying to everything would talk over conversations and bill for the privilege. Context is kept per channel for about six exchanges, so follow-ups ("then move that one to Wednesday") resolve without repeating yourself.
 
 Runs on Sonnet 5 at low effort — chat is latency-sensitive and each turn is small. Roughly $1–2/month at twenty messages a day.
 

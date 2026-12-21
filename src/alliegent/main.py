@@ -192,6 +192,7 @@ async def main() -> None:
             secrets=secrets,
             guild_id=secrets.discord_guild_id,
             enable_chat=enable_chat,
+            ledger=ledger,
         )
         # Looked up when /ops runs, since the scheduler is rebuilt below
         # if the bot has to restart without chat.

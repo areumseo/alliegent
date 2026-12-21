@@ -335,6 +335,22 @@ class AgendaService:
         past = (i for i in items if not i.done and i.day is not None and i.day < today)
         return sorted(past, key=AgendaItem.sort_key)
 
+    async def undated_open(self) -> list[AgendaItem]:
+        """Unfinished items with no date at all.
+
+        Every other listing is by day, so these are otherwise invisible to the
+        bot: added on purpose without a day, and easy to forget for it.
+        """
+        ds = await self.data_source_id()
+        await self.status_type()
+        query_filter = {"property": self.props.date, "date": {"is_empty": True}}
+        items = [self._to_item(page) async for page in self._client.query(
+            ds, filter=query_filter, sorts=self._sorts()
+        )]
+        return sorted(
+            (i for i in items if not i.done and i.day is None), key=AgendaItem.sort_key
+        )
+
     # -- writes ------------------------------------------------------------
 
     async def guess_category(self, title: str, today: date) -> str | None:
@@ -371,7 +387,7 @@ class AgendaService:
     async def add_item(
         self,
         title: str,
-        day: date,
+        day: date | None,
         *,
         at: time | None = None,
         project_id: str | None = None,
@@ -383,11 +399,14 @@ class AgendaService:
     ) -> AgendaItem:
         p = self.props
         if category is None and infer_category:
-            category = await self.guess_category(title, day)
-        properties = {
-            p.title: n.title(title),
-            p.date: n.date_prop(day, at=at, tz=self._cfg.tz),
-        }
+            category = await self.guess_category(
+                title, day or datetime.now(self._cfg.tz).date()
+            )
+        properties = {p.title: n.title(title)}
+        # No day is a real answer ("buy milk"), not a missing one: the row
+        # goes in undated and turns up under `undated_open`.
+        if day is not None:
+            properties[p.date] = n.date_prop(day, at=at, tz=self._cfg.tz)
         if project_id and p.project:
             properties[p.project] = n.relation([project_id])
         if recurring and p.recurring:

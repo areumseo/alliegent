@@ -411,6 +411,37 @@ class OpsConfig(BaseModel):
         return path if path.is_absolute() else REPO_ROOT / path
 
 
+class NLConfig(BaseModel):
+    # Plain sentences in #agenda (and mentions elsewhere) read as requests:
+    # a model turns them into a structured intent, and the existing /add and
+    # listing code does the rest. Needs ANTHROPIC_API_KEY, like chat.
+    enabled: bool = True
+    # Parsing a line into a few fields is a small job; a cheap model does it.
+    model: str = "claude-haiku-5-5"
+    # Longer than this is not a quick one-liner: it is refused in #agenda and
+    # left to the chat agent when the bot is mentioned.
+    max_chars: int = 300
+    # A preview's buttons stop working after this long, and nothing is added.
+    preview_minutes: int = 60
+    # Which messages were already read (so one is never handled twice) and
+    # which previews await a tap. Relative to the repository root.
+    seen_path: str = "data/nl_seen.json"
+    pending_path: str = "data/nl_pending.json"
+
+    @property
+    def resolved_seen_path(self) -> Path:
+        return _resolve(self.seen_path)
+
+    @property
+    def resolved_pending_path(self) -> Path:
+        return _resolve(self.pending_path)
+
+
+def _resolve(raw: str) -> Path:
+    path = Path(raw).expanduser()
+    return path if path.is_absolute() else REPO_ROOT / path
+
+
 class Config(BaseModel):
     timezone: str = "Asia/Seoul"
     schedule: Schedule = Field(default_factory=Schedule)
@@ -422,6 +453,7 @@ class Config(BaseModel):
     mood: MoodConfig = Field(default_factory=MoodConfig)
     calendar_import: CalendarImportConfig = Field(default_factory=CalendarImportConfig)
     ops: OpsConfig = Field(default_factory=OpsConfig)
+    nl: NLConfig = Field(default_factory=NLConfig)
 
     @property
     def tz(self) -> ZoneInfo:

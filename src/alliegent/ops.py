@@ -151,6 +151,23 @@ class Ledger:
                 "DELETE FROM runs WHERE started_at < ?",
                 (time.time() - KEEP_DAYS * 86400,),
             )
+            # Natural-language input: one row per message read, its outcome
+            # updated as the preview is tapped or expires. Never the text.
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS nl_inputs (
+                    message_id INTEGER PRIMARY KEY,
+                    at REAL NOT NULL,
+                    intent TEXT NOT NULL,
+                    outcome TEXT NOT NULL,
+                    latency REAL,
+                    version TEXT NOT NULL DEFAULT '',
+                    error TEXT NOT NULL DEFAULT ''
+                )"""
+            )
+            db.execute(
+                "DELETE FROM nl_inputs WHERE at < ?",
+                (time.time() - KEEP_DAYS * 86400,),
+            )
 
     def _connect(self) -> sqlite3.Connection:
         return sqlite3.connect(self.path, timeout=5)
@@ -180,6 +197,55 @@ class Ledger:
                 )
         except Exception:
             log.exception("ops ledger: could not record the end of run %s", run_id)
+
+    def nl_record(
+        self,
+        message_id: int,
+        intent: str,
+        outcome: str,
+        *,
+        latency: float | None = None,
+        version: str = "",
+        error: str = "",
+        now: float | None = None,
+    ) -> None:
+        try:
+            with self._connect() as db:
+                db.execute(
+                    """INSERT OR REPLACE INTO nl_inputs
+                       (message_id, at, intent, outcome, latency, version, error)
+                       VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        message_id,
+                        time.time() if now is None else now,
+                        intent,
+                        outcome,
+                        latency,
+                        version,
+                        error,
+                    ),
+                )
+        except Exception:
+            log.exception("ops ledger: could not record message %s", message_id)
+
+    def nl_outcome(self, message_id: int, outcome: str, error: str = "") -> None:
+        try:
+            with self._connect() as db:
+                db.execute(
+                    "UPDATE nl_inputs SET outcome = ?, error = ? WHERE message_id = ?",
+                    (outcome, error, message_id),
+                )
+        except Exception:
+            log.exception("ops ledger: could not update message %s", message_id)
+
+    def nl_counts(self, since: float) -> dict[str, int]:
+        """How the messages read since `since` turned out, by outcome."""
+        with self._connect() as db:
+            rows = db.execute(
+                "SELECT outcome, COUNT(*) FROM nl_inputs WHERE at >= ? GROUP BY outcome",
+                (since,),
+            ).fetchall()
+        return {outcome: count for outcome, count in rows}
 
     def _row(self, row) -> Run:
         job, started, finished, outcome, error, who = row
@@ -368,9 +434,40 @@ def report(
             parts.append("not scheduled")
         lines.append(" · ".join(parts))
 
+    if ledger is not None:
+        try:
+            counts = ledger.nl_counts(now.timestamp() - 7 * 86400)
+        except Exception:
+            log.exception("ops ledger: natural-language counts unreadable")
+            counts = {}
+        if counts:
+            lines += ["", nl_line(counts)]
+
     if features:
         lines += ["", "**Features**", "```", *(f.rstrip() for f in features), "```"]
     return "\n".join(lines)
+
+
+# The order and wording of /ops's natural-language line. Every outcome the
+# input layer records is here, so none goes uncounted.
+NL_OUTCOMES = (
+    ("added", "added"),
+    ("canceled", "canceled"),
+    ("expired", "expired"),
+    ("pending", "waiting"),
+    ("answered", "answered"),
+    ("chat", "passed to chat"),
+    ("unclear", "asked back"),
+    ("failed", "failed"),
+)
+
+
+def nl_line(counts: dict[str, int]) -> str:
+    total = sum(counts.values())
+    known = dict(NL_OUTCOMES)
+    parts = [f"{counts[k]} {label}" for k, label in NL_OUTCOMES if counts.get(k)]
+    parts += [f"{v} {k}" for k, v in counts.items() if k not in known and v]
+    return f"**Natural language (7d)** — {total} read: " + " · ".join(parts)
 
 
 def next_runs(scheduler) -> dict[str, datetime | None]:

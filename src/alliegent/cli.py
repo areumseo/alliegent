@@ -11,6 +11,7 @@ can be checked before letting the scheduler loose:
     uv run python -m alliegent.cli ops               # the job ledger, as /ops shows it
     uv run python -m alliegent.cli plan              # last month against its plan
     uv run python -m alliegent.cli projectlog        # each project's day, as posted at 22:00
+    uv run python -m alliegent.cli nleval            # NL parser vs tests/nl_cases.toml
 
 Add --send to post the result to the Discord channel the job would normally
 use. That verifies the token, the channel IDs, and the bot's permissions in
@@ -47,7 +48,7 @@ JOBS = (
 
 # Diagnostics rather than jobs: they report on the setup instead of producing
 # a message, so they have nothing to post and no channel to post it to.
-CHECKS = ("feeds", "calendars", "config", "ops")
+CHECKS = ("feeds", "calendars", "config", "ops", "nleval")
 
 # Which channel each job posts to, mirroring jobs.py.
 JOB_CHANNEL = {
@@ -391,6 +392,8 @@ async def _run(name: str, commit: bool, send: bool) -> int:
         # which settings are missing, so it must run when they are.
         print(effective_config(config, get_secrets()))
         return 0
+    if name == "nleval":
+        return await nl_eval(config, get_secrets())
     if name == "ops":
         # For when Discord is the thing that is down: the same report as
         # /ops, read straight from the ledger file. The scheduler lives in
@@ -529,6 +532,57 @@ async def _run(name: str, commit: bool, send: bool) -> int:
             print("Check that the bot can view and post in that channel.")
             return 1
     return 0
+
+
+async def nl_eval(config, secrets) -> int:
+    """Run the parser over the fixed sentences and report each miss.
+
+    Calls the real model, so it costs a little and is not part of the test
+    suite: run it after changing the prompt or schema in nl_input.py.
+    """
+    import tomllib
+    from datetime import date
+    from pathlib import Path
+
+    from anthropic import AsyncAnthropic
+
+    from . import nl_input
+    from .config import REPO_ROOT
+
+    secrets.require("anthropic_api_key")
+    cases = tomllib.loads((Path(REPO_ROOT) / "tests" / "nl_cases.toml").read_text())
+    today = date.fromisoformat(cases["today"])
+    vocab = nl_input.Vocabulary(
+        tuple(cases["categories"]), tuple(cases["priorities"]), tuple(cases["projects"])
+    )
+    client = AsyncAnthropic(api_key=secrets.anthropic_api_key)
+    misses = 0
+    for case in cases["case"]:
+        try:
+            parsed = await nl_input.parse(client, config.nl.model, case["text"], today, vocab)
+            day, _ = nl_input.resolve_day(parsed, today)
+            got = {
+                "intent": parsed.intent,
+                "day": day.isoformat() if day else "-",
+                "time": parsed.time or "-",
+                "category": parsed.category or "-",
+                "priority": parsed.priority or "-",
+                "project": parsed.project or "-",
+                "range": parsed.range or "-",
+            }
+        except (nl_input.ParseError, nl_input.Clarify) as exc:
+            got = {"error": str(exc)}
+        wrong = {
+            k: (v, got.get(k)) for k, v in case.items() if k != "text" and got.get(k) != v
+        }
+        misses += bool(wrong)
+        mark = "✗" if wrong else "✓"
+        detail = "  " + ", ".join(f"{k}: want {w}, got {g}" for k, (w, g) in wrong.items())
+        print(f"{mark} {case['text']}{detail if wrong else ''}")
+    await client.close()
+    total = len(cases["case"])
+    print(f"\n{total - misses}/{total} as expected ({nl_input.PROMPT_VERSION}, {config.nl.model})")
+    return 1 if misses else 0
 
 
 def main() -> int:

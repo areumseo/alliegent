@@ -203,3 +203,26 @@ def test_report_without_a_ledger_says_so():
     text = ops.report(None, {"daily_brief": None}, [], TZ, me=ME)
     assert "No job ledger" in text
     assert "paused" in text
+
+
+# -- natural-language input ------------------------------------------------------
+
+
+def test_natural_language_outcomes_are_counted(tmp_path):
+    from alliegent.ops import nl_line
+
+    ledger = ops.Ledger(tmp_path / "ops.db")
+    ledger.nl_record(1, "add_task", "pending", latency=0.4, version="nl-1")
+    ledger.nl_record(2, "query_tasks", "answered")
+    ledger.nl_outcome(1, "added")
+    assert ledger.nl_counts(0) == {"added": 1, "answered": 1}
+    assert nl_line(ledger.nl_counts(0)) == (
+        "**Natural language (7d)** — 2 read: 1 added · 1 answered"
+    )
+
+
+def test_the_report_shows_the_natural_language_line(tmp_path):
+    ledger = ops.Ledger(tmp_path / "ops.db")
+    ledger.nl_record(1, "add_task", "canceled")
+    text = ops.report(ledger, {}, [], ZoneInfo("Asia/Seoul"))
+    assert "Natural language (7d)" in text and "1 canceled" in text

@@ -2,8 +2,9 @@
 
 The slash commands cover the same ground, but only if you remember which one
 you want and how its arguments go. This is the same capability reached by
-asking — "내일 뭐 있지?", "장보기 내일 추가해줘" — with Claude choosing the
-tool.
+asking — "내일 뭐 있지?", "그거 완료" — with Claude choosing the tool.
+Adding is not among them: a new task always goes through the previewed
+path in `integrations/discord_nl.py`.
 
 A manual tool loop rather than the SDK's tool runner: the tools are async and
 closed over one bot's AgendaService, which the runner's decorator-based
@@ -57,11 +58,11 @@ something, or the reverse.
 You cannot change an item's date; say so if asked, and suggest doing it in
 Notion.
 
-Two different places things go. Something happening at a set time — an
-appointment, a class, a meeting — is a calendar event: use add_calendar_event.
-Something to get done, with or without a day attached, is an agenda item: use
-add_item. "Dentist at 3pm tomorrow" is an event; "book a dentist appointment"
-is an item. When it could be either, ask rather than guessing.
+Something happening at a set time — an appointment, a class, a meeting — can
+go in the calendar: use add_calendar_event. You cannot add agenda items
+yourself: every new task goes through a preview the person confirms. If asked
+to add one, say to write it as a plain line in #agenda (e.g. "buy milk
+tomorrow") or use /add.
 
 You can create calendar events but not change or delete them; say so if asked.\
 """
@@ -93,22 +94,10 @@ TOOLS = [
         "input_schema": {"type": "object", "properties": {}},
     },
     {
-        "name": "add_item",
-        "description": "Add a new item to the agenda on a given date.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "title": {"type": "string", "description": "What to add."},
-                "day": {"type": "string", "description": "The date as YYYY-MM-DD."},
-            },
-            "required": ["title", "day"],
-        },
-    },
-    {
         "name": "add_calendar_event",
         "description": (
             "Create an event in the calendar, for something happening at a set "
-            "time. Not for tasks — use add_item for those."
+            "time. Not for tasks, which you cannot add."
         ),
         "input_schema": {
             "type": "object",
@@ -198,14 +187,6 @@ class ChatAgent:
                     f"- {i.title} ({i.day.isoformat() if i.day else 'no date'})"
                     for i in items
                 )
-
-            if name == "add_item":
-                day = date.fromisoformat(args["day"])
-                item = await self._agenda.add_item(
-                    args["title"], day, infer_category=True
-                )
-                filed = f" (filed under {item.category})" if item.category else ""
-                return f"Added '{item.title}' on {day.isoformat()}{filed}."
 
             if name == "add_calendar_event":
                 if self._secrets is None:

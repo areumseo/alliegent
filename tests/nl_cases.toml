@@ -1,0 +1,115 @@
+# Fixed sentences for the natural-language parser, checked against the real
+# model by `uv run python -m alliegent.cli nleval` whenever the prompt or the
+# schema in nl_input.py changes (bump PROMPT_VERSION too). Not run in CI: it
+# calls the API. Dates are worked out from `today` below (a Monday).
+#
+# Each case lists only the fields it cares about; "-" means "must be empty".
+
+today = "2026-12-21"
+categories = ["Karrot", "Build", "Work", "Exercise", "Study", "Contact", "Personal", "Admin", "Date", "Travel"]
+priorities = ["Low", "Medium", "High"]
+projects = ["alliegent"]
+
+[[case]]
+text = "내일 오후 3시 치과 예약 추가해줘"
+intent = "add_task"
+day = "2026-12-22"
+time = "15:00"
+
+[[case]]
+text = "우유 사야 해"
+intent = "add_task"
+day = "-"
+
+[[case]]
+text = "금요일까지 보고서 제출"
+intent = "add_task"
+day = "2026-12-25"
+
+[[case]]
+text = "다음 주 월요일 헬스"
+intent = "add_task"
+day = "2026-12-28"
+
+[[case]]
+text = "주말쯤 대청소"
+intent = "add_task"
+day = "-"
+
+[[case]]
+text = "모레 엄마한테 전화하기"
+intent = "add_task"
+day = "2026-12-23"
+
+[[case]]
+text = "12/31 여행 짐 싸기, 중요"
+intent = "add_task"
+day = "2026-12-31"
+priority = "High"
+
+[[case]]
+text = "add gym tomorrow 7am"
+intent = "add_task"
+day = "2026-12-22"
+time = "07:00"
+
+[[case]]
+text = "remind me to renew passport"
+intent = "add_task"
+day = "-"
+
+[[case]]
+text = "alliegent 프로젝트에 README 정리 추가"
+intent = "add_task"
+project = "alliegent"
+
+[[case]]
+text = "이번 주 뭐 남았어?"
+intent = "query_tasks"
+range = "this_week"
+
+[[case]]
+text = "내일 일정 어때?"
+intent = "query_tasks"
+range = "tomorrow"
+
+[[case]]
+text = "오늘 할 일"
+intent = "query_tasks"
+range = "today"
+
+[[case]]
+text = "밀린 거 있어?"
+intent = "query_tasks"
+range = "overdue"
+
+[[case]]
+text = "다음 주 일정 보여줘"
+intent = "query_tasks"
+range = "next_week"
+
+[[case]]
+text = "날짜 없는 할 일 뭐 있지"
+intent = "query_tasks"
+range = "undated"
+
+[[case]]
+text = "what's left this week"
+intent = "query_tasks"
+range = "this_week"
+
+[[case]]
+text = "치과 예약 끝났어"
+intent = "other"
+
+[[case]]
+text = "그거 지워줘"
+intent = "other"
+
+[[case]]
+text = "치과 다음 주로 미뤄줘"
+intent = "other"
+
+[[case]]
+text = "고마워"
+intent = "other"

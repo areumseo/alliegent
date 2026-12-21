@@ -59,11 +59,10 @@ async def test_list_agenda_says_so_when_the_day_is_empty():
     assert "No items" in await agent._run_tool("list_agenda", {"day": "2026-08-09"})
 
 
-async def test_add_item_writes_and_confirms():
-    agent, client = build()
-    out = await agent._run_tool("add_item", {"title": "장보기", "day": "2026-08-10"})
-    assert client.created
-    assert "장보기" in out and "2026-08-10" in out
+def test_chat_cannot_add_items():
+    """New tasks go through the previewed natural-language path, never
+    straight to Notion from the chat agent."""
+    assert "add_item" not in {t["name"] for t in TOOLS}
 
 
 async def test_complete_item_marks_the_matching_row():
@@ -119,7 +118,7 @@ async def test_every_declared_tool_is_implemented():
 
 def test_tools_declare_their_required_arguments():
     by_name = {t["name"]: t for t in TOOLS}
-    for name in ("add_item", "complete_item", "delete_item"):
+    for name in ("complete_item", "delete_item"):
         assert by_name[name]["input_schema"]["required"] == ["title", "day"]
 
 

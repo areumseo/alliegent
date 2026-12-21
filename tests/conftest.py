@@ -191,6 +191,8 @@ def _links_to(page: dict[str, Any], prop: str, page_id: str) -> bool:
 
 def _within(page: dict[str, Any], bounds: dict[str, str]) -> bool:
     value = (page.get("properties", {}).get("Date") or {}).get("date")
+    if bounds.get("is_empty"):
+        return not value or not value.get("start")
     if not value or not value.get("start"):
         return False
     day = value["start"][:10]
@@ -237,5 +239,10 @@ def isolate_secrets(monkeypatch, tmp_path):
     """
     for name in SECRET_ENV_VARS:
         monkeypatch.delenv(name, raising=False)
+    # Relative data paths (the natural-language input's seen and pending
+    # files, among others) resolve here, never into the real data/ folder.
+    import alliegent.config
+
+    monkeypatch.setattr(alliegent.config, "REPO_ROOT", tmp_path)
     # `env_file=".env"` resolves against the working directory.
     monkeypatch.chdir(tmp_path)

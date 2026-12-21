@@ -630,6 +630,32 @@ def status(
     return "\n".join(out)
 
 
+def open_by_day(label: str, items: list[AgendaItem]) -> str:
+    """Unfinished items over several days, under a heading per day.
+
+    For a question like "what's left this week?": bullets rather than the
+    numbered table, since the numbers /done takes are per day and a list
+    spanning days would hand out ones that resolve to nothing.
+    """
+    if not items:
+        return f"🎉 {label}: nothing open."
+    lines = [f"**{label} — {len(items)} open**"]
+    by_day: dict[date, list[AgendaItem]] = {}
+    for item in sorted(items, key=AgendaItem.sort_key):
+        if item.day is not None:
+            by_day.setdefault(item.day, []).append(item)
+    for day, todays in by_day.items():
+        lines += ["", f"__{fmt_date(day)}__", *_bullets(todays)]
+    return "\n".join(lines)
+
+
+def undated_list(items: list[AgendaItem]) -> str:
+    """Unfinished items with no date, which no day's list ever shows."""
+    if not items:
+        return "🎉 Nothing open without a date."
+    return "\n".join([f"**No date — {len(items)} open**", *_bullets(items)])
+
+
 def ai_news(today: date, body: str) -> str:
     """Wrap the model-written digest in a dated header.
 
