@@ -229,7 +229,9 @@ Mention the bot and it answers, using the same agenda underneath:
 @alliegent Diary 끝냈어
 ```
 
-It can read any day, list what's overdue, add items, mark them done, move them to Notion's trash, and create calendar events. Deleting is a trash move, not a hard delete — the row is recoverable in Notion, which is what makes it safe to expose. Changing an item's date is not exposed: a silently moved item is hard to notice and hard to undo, unlike a trashed one you can see in the trash.
+It can read any day, list what's overdue, add items, mark them done, move them to Notion's trash, and create calendar events.
+
+Adding takes what `/add` takes, said in words: a time ("오후 3시"), a category, a priority, a project — `@alliegent 내일 오후 3시 치과 예약, Personal, 중요도 High`. Only what you say is filled in. Category, priority and project must be values Notion already has (matched ignoring case, projects the way `/add` matches them); anything else is left empty and the reply says so, rather than a new option appearing in Notion. Without a category it is guessed from how the same activity was filed before, as on `/add`; a time typed into the title ("Cafe shift 11AM") counts too. No day means today, and the reply says so. A day that has already passed is not added: it asks which day you meant. Deleting is a trash move, not a hard delete — the row is recoverable in Notion, which is what makes it safe to expose. Changing an item's date is not exposed: a silently moved item is hard to notice and hard to undo, unlike a trashed one you can see in the trash.
 
 Tasks and events go to different places, and it decides which: something happening at a set time ("dentist at 3pm tomorrow") becomes a calendar event, while something to get done ("book a dentist appointment") becomes an agenda item. When a request could be either, it asks.
 

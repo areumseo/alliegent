@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import date
+from types import SimpleNamespace
 
 from alliegent.agenda import AgendaService
 from alliegent.chat import TOOLS, ChatAgent, strip_mentions
@@ -12,10 +13,28 @@ DS = "ds_agenda-db"
 TODAY = date(2026, 8, 9)
 
 
-def build(pages=None):
-    client = FakeNotionClient({DS: pages or []})
+SCHEMA = {
+    "Name": {"type": "title"},
+    "Date": {"type": "date"},
+    "Status": {"type": "status"},
+    "Category": {
+        "type": "select",
+        "select": {"options": [{"name": "Work"}, {"name": "Personal"}]},
+    },
+    "Priority": {
+        "type": "select",
+        "select": {"options": [{"name": "Low"}, {"name": "Medium"}, {"name": "High"}]},
+    },
+}
+
+
+def build(pages=None, projects=None):
+    client = FakeNotionClient({DS: pages or []}, schema=SCHEMA)
     config = Config()
-    agent = ChatAgent("sk-test", AgendaService(client, config, "agenda-db"), config)
+    config.agenda.props.project = "Project DB"
+    agent = ChatAgent(
+        "sk-test", AgendaService(client, config, "agenda-db"), config, projects=projects
+    )
     agent._today = lambda: TODAY  # pinned so tests don't drift with the calendar
     return agent, client
 
@@ -64,6 +83,103 @@ async def test_add_item_writes_and_confirms():
     out = await agent._run_tool("add_item", {"title": "장보기", "day": "2026-08-10"})
     assert client.created
     assert "장보기" in out and "2026-08-10" in out
+
+
+# -- add_item's optional fields ------------------------------------------------
+
+
+class Projects:
+    """Stands in for ProjectService.find."""
+
+    async def find(self, name):
+        if name.casefold() == "alliegent":
+            return SimpleNamespace(id="proj-1", title="alliegent")
+        raise ValueError(f"No open project called {name!r}. Open projects: alliegent.")
+
+
+def written(client):
+    return client.created[-1][1]
+
+
+async def test_add_item_takes_time_category_priority_and_project():
+    agent, client = build(projects=Projects())
+    out = await agent._run_tool(
+        "add_item",
+        {"title": "치과 예약", "day": "2026-08-10", "time": "15:00",
+         "category": "personal", "priority": "high", "project": "Alliegent"},
+    )
+    props = written(client)
+    assert props["Date"]["date"]["start"].startswith("2026-08-10T15:00")
+    assert props["Category"]["select"]["name"] == "Personal"
+    assert props["Priority"]["select"]["name"] == "High"
+    assert props["Project DB"]["relation"] == [{"id": "proj-1"}]
+    assert "at 15:00" in out and "Tell the person" not in out
+
+
+async def test_a_category_not_in_the_database_is_left_empty_and_reported():
+    agent, client = build(
+        [make_page("h", "치과 예약", day="2026-08-01", category="Work")]
+    )
+    out = await agent._run_tool(
+        "add_item", {"title": "치과 예약", "day": "2026-08-10", "category": "Health"}
+    )
+    # Not created as a new option, and not replaced by the history guess either.
+    assert "Category" not in written(client)
+    assert "'Health' is not in the database" in out and "Work, Personal" in out
+
+
+async def test_an_unknown_priority_or_project_is_left_empty_and_reported():
+    agent, client = build(projects=Projects())
+    out = await agent._run_tool(
+        "add_item",
+        {"title": "x", "day": "2026-08-10", "priority": "Urgent", "project": "Nope"},
+    )
+    assert "Priority" not in written(client) and "Project DB" not in written(client)
+    assert "'Urgent'" in out and "Nope" in out
+
+
+async def test_a_project_without_a_projects_database_is_reported():
+    agent, client = build()
+    out = await agent._run_tool("add_item", {"title": "x", "day": "2026-08-10", "project": "a"})
+    assert client.created and "no projects database" in out
+
+
+async def test_without_a_category_it_is_still_inferred():
+    agent, client = build([make_page("h", "Cafe shift", day="2026-08-01", category="Work")])
+    await agent._run_tool("add_item", {"title": "Cafe shift", "day": "2026-08-10"})
+    assert written(client)["Category"]["select"]["name"] == "Work"
+
+
+async def test_a_time_in_the_title_counts_as_on_add():
+    agent, client = build()
+    await agent._run_tool("add_item", {"title": "Cafe shift 11AM", "day": "2026-08-10"})
+    assert written(client)["Date"]["date"]["start"].startswith("2026-08-10T11:00")
+
+
+async def test_a_bad_time_adds_nothing():
+    agent, client = build()
+    out = await agent._run_tool(
+        "add_item", {"title": "x", "day": "2026-08-10", "time": "3pm-ish"}
+    )
+    assert client.created == [] and "Not added" in out
+
+
+async def test_a_past_day_adds_nothing():
+    agent, client = build()
+    out = await agent._run_tool("add_item", {"title": "x", "day": "2026-08-08"})
+    assert client.created == [] and "already passed" in out
+
+
+async def test_today_is_not_the_past():
+    agent, client = build()
+    await agent._run_tool("add_item", {"title": "x", "day": "2026-08-09"})
+    assert client.created
+
+
+def test_add_item_keeps_only_title_and_day_required():
+    tool = next(t for t in TOOLS if t["name"] == "add_item")
+    assert tool["input_schema"]["required"] == ["title", "day"]
+    assert {"time", "category", "priority", "project"} <= set(tool["input_schema"]["properties"])
 
 
 async def test_complete_item_marks_the_matching_row():
