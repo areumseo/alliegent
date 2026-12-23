@@ -14,7 +14,7 @@ The Discord bot and the job scheduler share a single asyncio loop, so the whole 
 | Weekly planning | Sat 10:00 | Prompts you to plan the coming week, showing what's in it, which days are empty, and what's carrying over |
 | Week scaffolding | *off* | Copies last week's `Recurring` items onto the coming week. Disabled until something actually repeats |
 | Project week | Sun 20:00 | Every open project's last seven days in the `#build` Overview post — done, last active, next — with the stalled ones flagged under the table. Silent unless `NOTION_PROJECTS_DB_ID` is set |
-| English quiz | 20:30 daily | Five questions, answered by replying: three on today's lesson and two earlier phrases that are due for review. On days without a lesson, only the due reviews, if any |
+| English quiz | 20:30 daily | Five questions, answered by replying: three on today's lesson (and anything corrected with `?` that day) and two earlier phrases that are due for review. On days without either, only the due reviews, if any |
 | Bonus rollover | 1 Apr and 1 Oct, 09:00 | Moves the half-yearly bonus from Expected into Savings once it has been paid |
 | ESPP rollover | Day after each purchase date, 09:00 | Moves ESPP contributions into Vested once they have become shares |
 | Asset prompt | Mon 09:00 | Asks for this week's balances, carrying last week's figures to edit |
@@ -314,6 +314,8 @@ Answers are read as a **reply to the quiz message**, which is how they are told 
 **Earlier phrases come back on a schedule.** Each evening the Reviews history is read and every phrase gets a next date by a fixed rule, with no model involved: 1 day after it was asked, then 3, 7 and 21 days for each Correct answer in a row. A Missed answer starts it over at 1 day; Close keeps the current gap without growing it. A quiz left unanswered changes nothing. The quiz is three questions from today's lesson and two due reviews, most overdue first, each side topping up the other when it runs short; reviews are marked 🔁. The schedule is recomputed rather than stored, so editing a result in Notion moves the phrase too.
 
 On days without a lesson a short review-only quiz of up to two due phrases goes out, and nothing at all otherwise. `english_review_without_lesson = false` under `[schedule]` makes those days silent again, leaving due reviews for the next lesson's quiz.
+
+**Between lessons, start a message with `?`.** `? I am boring today` comes back corrected, `? 약속을 미루다 영어로?` comes back as the natural English, each with a line or two on why. Up to two expressions worth practising and any correction are saved under a `Practice` lesson for the day, so they are quizzed that evening like a lesson's and then join the review schedule. A question asked after the evening quiz has gone out is saved for tomorrow's. English that was already natural is said to be, and nothing is saved. The prefix is what tells a question from pasted lesson notes, which are plain text too; a message with a PDF or image attached is always lesson material.
 
 The pre-lesson review and the monthly mistake report are still to come.
 
