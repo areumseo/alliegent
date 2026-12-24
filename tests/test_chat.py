@@ -16,7 +16,23 @@ TODAY = date(2026, 8, 9)
 SCHEMA = {
     "Name": {"type": "title"},
     "Date": {"type": "date"},
-    "Status": {"type": "status"},
+    "Status": {
+        "type": "status",
+        "status": {
+            "options": [
+                {"id": "o1", "name": "Not started"},
+                {"id": "o2", "name": "In progress"},
+                {"id": "o5", "name": "On hold"},
+                {"id": "o3", "name": "Canceled"},
+                {"id": "o4", "name": "Done"},
+            ],
+            "groups": [
+                {"id": "g1", "name": "To-do", "option_ids": ["o1"]},
+                {"id": "g2", "name": "In progress", "option_ids": ["o2", "o5"]},
+                {"id": "g3", "name": "Complete", "option_ids": ["o3", "o4"]},
+            ],
+        },
+    },
     "Category": {
         "type": "select",
         "select": {"options": [{"name": "Work"}, {"name": "Personal"}]},
@@ -180,6 +196,51 @@ def test_add_item_keeps_only_title_and_day_required():
     tool = next(t for t in TOOLS if t["name"] == "add_item")
     assert tool["input_schema"]["required"] == ["title", "day"]
     assert {"time", "category", "priority", "project"} <= set(tool["input_schema"]["properties"])
+
+
+# -- set_status --------------------------------------------------------------
+
+
+async def test_set_status_puts_an_item_in_progress():
+    agent, client = build([make_page("p1", "Hyun", day="2026-08-09")])
+    out = await agent._run_tool(
+        "set_status", {"title": "Hyun", "day": "2026-08-09", "status": "진행 중"}
+    )
+    assert client.updated == [("p1", {"Status": {"status": {"name": "In progress"}}})]
+    assert "In progress" in out
+
+
+async def test_set_status_takes_any_status_the_database_has():
+    agent, client = build([make_page("p1", "Hyun", day="2026-08-09")])
+    await agent._run_tool(
+        "set_status", {"title": "Hyun", "day": "2026-08-09", "status": "on hold"}
+    )
+    assert client.updated[0][1]["Status"]["status"]["name"] == "On hold"
+
+
+async def test_an_unknown_status_changes_nothing_and_lists_the_options():
+    agent, client = build([make_page("p1", "Hyun", day="2026-08-09")])
+    out = await agent._run_tool(
+        "set_status", {"title": "Hyun", "day": "2026-08-09", "status": "blocked"}
+    )
+    assert client.updated == []
+    assert "Not changed" in out and "On hold" in out
+
+
+async def test_setting_the_status_it_already_has_is_not_a_write():
+    agent, client = build([make_page("p1", "Hyun", day="2026-08-09", status="In progress")])
+    out = await agent._run_tool(
+        "set_status", {"title": "Hyun", "day": "2026-08-09", "status": "in progress"}
+    )
+    assert client.updated == [] and "already" in out
+
+
+async def test_set_status_needs_the_exact_title():
+    agent, client = build([make_page("p1", "Hyun", day="2026-08-09")])
+    out = await agent._run_tool(
+        "set_status", {"title": "현", "day": "2026-08-09", "status": "in progress"}
+    )
+    assert client.updated == [] and "'Hyun'" in out
 
 
 async def test_complete_item_marks_the_matching_row():
