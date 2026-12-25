@@ -538,17 +538,25 @@ STATUS_WORDS = {
 
 
 async def resolve_status(bot: AlliegentBot, text: str) -> str:
+    """Match a typed status to one the agenda offers (see `match_status`)."""
+    return await match_status(bot.agenda, bot.config.agenda.status_values, text)
+
+
+async def match_status(
+    agenda: AgendaService, values: dict[str, str], text: str
+) -> str:
     """Match a typed status to one the agenda offers.
 
     An exact name wins ("On hold"), then the common words for to do, in
     progress, done and canceled, in English or Korean. Unknown names are
     refused rather than created, as categories are: a typo would otherwise
     become a status no filter ever finds.
+
+    Takes only what it reads, so the chat agent can share it.
     """
-    names = await bot.agenda.status_names()
+    names = await agenda.status_names()
     wanted = _normalise(text)
-    checkbox = await bot.agenda.status_type() == "checkbox"
-    values = bot.config.agenda.status_values
+    checkbox = await agenda.status_type() == "checkbox"
     role = STATUS_WORDS.get(wanted)
 
     if not checkbox:
@@ -556,7 +564,7 @@ async def resolve_status(bot: AlliegentBot, text: str) -> str:
             if _normalise(name) == wanted:
                 return name
     if role == "canceled":
-        canceled = await bot.agenda.canceled_status()
+        canceled = await agenda.canceled_status()
         if canceled is None:
             raise ValueError("The agenda's Status has no Canceled option.")
         return canceled

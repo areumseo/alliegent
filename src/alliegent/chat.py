@@ -50,6 +50,9 @@ Before adding, completing, or deleting anything, be sure you have the right
 item and the right date — ask if it is ambiguous. After a write, say plainly
 what you did. If a request would change several items at once, confirm first.
 
+To change an item's status (in progress, on hold, back to not started,
+canceled), use set_status; for done, use complete_item.
+
 Deleting moves the item to Notion's trash, where it can be restored; say that
 when you delete something. Never delete when the person asked to complete
 something, or the reverse.
@@ -174,6 +177,26 @@ TOOLS = [
         },
     },
     {
+        "name": "set_status",
+        "description": (
+            "Set one item's status, e.g. In progress, On hold, Not started, "
+            "Canceled -- any status the database has. Call list_agenda first and "
+            "pass the title exactly as it appears there. Use complete_item for done."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "The item's exact title."},
+                "day": {"type": "string", "description": "The date as YYYY-MM-DD."},
+                "status": {
+                    "type": "string",
+                    "description": "The status, as the person said it (English or Korean).",
+                },
+            },
+            "required": ["title", "day", "status"],
+        },
+    },
+    {
         "name": "complete_item",
         "description": (
             "Mark one item done. Call list_agenda first and pass the title "
@@ -266,7 +289,7 @@ class ChatAgent:
                     f"{start:%Y-%m-%d %H:%M}–{end:%H:%M}."
                 )
 
-            if name in ("complete_item", "delete_item"):
+            if name in ("complete_item", "delete_item", "set_status"):
                 day = date.fromisoformat(args["day"])
                 items = await self._agenda.items_on(day)
                 match = next(
@@ -281,6 +304,8 @@ class ChatAgent:
                 if name == "delete_item":
                     await self._agenda.trash(match.id)
                     return f"Moved '{match.title}' to the trash in Notion."
+                if name == "set_status":
+                    return await self._set_status(match, args["status"])
                 # Canceled is closed but not done: marking it done is a real
                 # change -- it happened after all -- not a no-op.
                 if match.done and not match.canceled:
@@ -367,6 +392,23 @@ class ChatAgent:
         if dropped:
             out += " Tell the person: " + "; ".join(dropped) + "."
         return out
+
+    async def _set_status(self, item, wanted: str) -> str:
+        """/change's status matching: an exact status name, or the common
+        words for to do / in progress / done / canceled in either language.
+        An unknown one is refused with the list, never created."""
+        from .integrations.discord_bot import match_status
+
+        try:
+            status = await match_status(
+                self._agenda, self._config.agenda.status_values, wanted
+            )
+        except ValueError as exc:
+            return f"Not changed: {exc}"
+        if (item.status or "") == status:
+            return f"'{item.title}' is already {status}."
+        await self._agenda.set_status(item.id, status)
+        return f"Set '{item.title}' to {status}."
 
     async def respond(self, channel_id: int, text: str) -> str:
         from anthropic import AsyncAnthropic
