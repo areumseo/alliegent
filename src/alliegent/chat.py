@@ -397,13 +397,11 @@ class ChatAgent:
         """/change's status matching: an exact status name, or the common
         words for to do / in progress / done / canceled in either language.
         An unknown one is refused with the list, never created."""
-        from types import SimpleNamespace
-
-        from .integrations.discord_bot import resolve_status
+        from .integrations.discord_bot import match_status
 
         try:
-            status = await resolve_status(
-                SimpleNamespace(agenda=self._agenda, config=self._config), wanted
+            status = await match_status(
+                self._agenda, self._config.agenda.status_values, wanted
             )
         except ValueError as exc:
             return f"Not changed: {exc}"
