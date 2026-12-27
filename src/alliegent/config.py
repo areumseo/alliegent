@@ -264,6 +264,10 @@ class Schedule(BaseModel):
     # On a day without a lesson, still send a short quiz of whatever reviews
     # have come due. Off: reviews wait for the next lesson's quiz.
     english_review_without_lesson: bool = False
+    # On a lesson day, ask only today's material: no due reviews mixed in and
+    # none to top up a short lesson, so three expressions make a three-question
+    # quiz. Reviews are still recorded and scheduled as before.
+    english_quiz_today_only: bool = False
     # The half-yearly bonus arrives at the end of September and March. On the
     # first of the following month it moves from Expected into Savings. Blank
     # the time to switch it off.

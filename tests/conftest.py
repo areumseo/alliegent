@@ -110,12 +110,18 @@ class FakeNotionClient:
         self.created: list[tuple[str, dict[str, Any]]] = []
         self.updated: list[tuple[str, dict[str, Any]]] = []
         self.trashed: list[str] = []
+        self.added_properties: list[tuple[str, str, dict[str, Any]]] = []
 
     async def resolve_data_source(self, database_id: str) -> str:
         return f"ds_{database_id}"
 
     async def get_schema(self, data_source_id: str) -> dict[str, Any]:
         return self.schema
+
+    async def add_property(self, data_source_id, name, definition):
+        self.added_properties.append((data_source_id, name, definition))
+        self.schema[name] = {"type": next(iter(definition))}
+        return {"id": data_source_id}
 
     async def query(self, data_source_id, *, filter=None, sorts=None, page_size=100):
         # Apply date filters for real. The week-scaffolding logic queries two

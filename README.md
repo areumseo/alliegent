@@ -315,6 +315,10 @@ Answers are read as a **reply to the quiz message**, which is how they are told 
 
 On days without a lesson a short review-only quiz of up to two due phrases goes out, and nothing at all otherwise. `english_review_without_lesson = false` under `[schedule]` makes those days silent again, leaving due reviews for the next lesson's quiz.
 
+`english_quiz_today_only = true` under `[schedule]` keeps earlier phrases out of lesson-day quizzes: the quiz is today's lesson alone, up to five questions, and three expressions make three questions. Results are still recorded, so the schedule keeps running for review-only days.
+
+Each Reviews row carries a **Position**, the question's number in its quiz, and answers are matched back by it. The rows of one quiz are written within the same second, so Notion's created time ties and once put answers on the wrong questions. The bot adds the Number column itself the first time it records a quiz; if the integration may not change the database, add a Number property named `Position` by hand.
+
 **Between lessons, start a message with `?`.** `? I am boring today` comes back corrected, `? 약속을 미루다 영어로?` comes back as the natural English, each with a line or two on why. Up to two expressions worth practising and any correction are saved under a `Practice` lesson for the day, so they are quizzed that evening like a lesson's and then join the review schedule. A question asked after the evening quiz has gone out is saved for tomorrow's. English that was already natural is said to be, and nothing is saved. The prefix is what tells a question from pasted lesson notes, which are plain text too; a message with a PDF or image attached is always lesson material.
 
 The pre-lesson review and the monthly mistake report are still to come.

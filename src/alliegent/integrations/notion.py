@@ -144,6 +144,16 @@ class NotionClient:
         ds = await self._request("GET", f"/data_sources/{data_source_id}")
         return ds.get("properties", {})
 
+    async def add_property(
+        self, data_source_id: str, name: str, definition: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Add one property (column) to a data source, e.g. ``{"number": {}}``."""
+        return await self._request(
+            "PATCH",
+            f"/data_sources/{data_source_id}",
+            json={"properties": {name: definition}},
+        )
+
     # -- pages -------------------------------------------------------------
 
     async def query(

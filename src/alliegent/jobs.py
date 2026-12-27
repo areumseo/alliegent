@@ -401,7 +401,8 @@ class Jobs:
         Three questions from today's lesson and two reviews, each side topping
         up the other. Without a lesson the evening stays silent unless
         `english_review_without_lesson` is on, in which case the due reviews
-        go out on their own.
+        go out on their own. With `english_quiz_today_only` a lesson day's quiz
+        is today's material alone.
 
         Sent directly rather than through _send, because the quiz needs the id
         of the message it was posted as: answers are replies to it, and that
@@ -428,6 +429,8 @@ class Jobs:
             return
         due_ids = eng.due_for_review(history, today)[: eng.QUIZ_SIZE]
         due = [e for e in await self.english.expressions_by_id(due_ids) if e.context]
+        if lessons and self.config.schedule.english_quiz_today_only:
+            due = []
         from_lesson, from_reviews = eng.mix_questions(new, due)
         if not lessons:
             # Without a lesson it is a short review, the two a lesson quiz
