@@ -398,6 +398,10 @@ class Jobs:
     async def run_english_quiz(self) -> None:
         """Quiz on today's lessons, with reviews that have come due mixed in.
 
+        "Today's" means not yet quizzed: a lesson dated up to
+        `english_quiz_catch_up_days` back whose material arrived late is
+        asked tonight.
+
         Three questions from today's lesson and two reviews, each side topping
         up the other. Without a lesson the evening stays silent unless
         `english_review_without_lesson` is on, in which case the due reviews
@@ -413,7 +417,9 @@ class Jobs:
         from . import english as eng
 
         today = self.today()
-        lessons = [lesson for lesson in await self.english.lessons_on(today) if not lesson.quizzed]
+        lessons = await self.english.unquizzed_lessons(
+            today, self.config.schedule.english_quiz_catch_up_days
+        )
         reviews_alone = self.config.schedule.english_review_without_lesson
         if not lessons and not reviews_alone:
             log.info("no new English lesson today; no quiz")

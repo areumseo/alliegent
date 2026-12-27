@@ -268,6 +268,9 @@ class Schedule(BaseModel):
     # none to top up a short lesson, so three expressions make a three-question
     # quiz. Reviews are still recorded and scheduled as before.
     english_quiz_today_only: bool = False
+    # A lesson not yet quizzed is still asked this many days after its date,
+    # for material that reaches Notion after the lesson day. 0: same day only.
+    english_quiz_catch_up_days: int = 7
     # The half-yearly bonus arrives at the end of September and March. On the
     # first of the following month it moves from Expected into Savings. Blank
     # the time to switch it off.
