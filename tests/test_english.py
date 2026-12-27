@@ -448,6 +448,89 @@ async def test_a_review_only_quiz_is_short():
     assert "**2.**" in sent[0][0] and "**3.**" not in sent[0][0]
 
 
+# -- answers land on the questions they answer --------------------------------
+
+
+def numbered_review(pid, expression_id, position):
+    page = review_page(pid, expression_id, "2026-09-15", "Pending")
+    page["properties"]["Quiz Message"] = {
+        "type": "rich_text", "rich_text": [{"plain_text": "4242", "type": "text"}],
+    }
+    if position is not None:
+        page["properties"]["Position"] = {"type": "number", "number": position}
+    return page
+
+
+async def test_a_quiz_written_in_one_second_comes_back_in_the_order_asked():
+    """Five rows with one created time, returned newest first by Notion, as on
+    2026-12-27 when the reviews took the first two answers."""
+    rows = [numbered_review(f"R{i}", f"X{i}", i) for i in range(1, 6)]
+    client, jobs, _ = quiz_setup([], [])
+    client.pages["ds_reviews"] = list(reversed(rows))
+    pending = await jobs.english.pending_for("4242")
+    assert [r.expression_id for r in pending] == ["X1", "X2", "X3", "X4", "X5"]
+
+
+async def test_rows_from_before_position_fall_back_to_created_time():
+    old = numbered_review("R1", "X1", None)
+    newer = numbered_review("R2", "X2", None)
+    newer["created_time"] = "2026-09-15T11:30:05.000Z"
+    client, jobs, _ = quiz_setup([], [])
+    client.pages["ds_reviews"] = [newer, old]
+    pending = await jobs.english.pending_for("4242")
+    assert [r.expression_id for r in pending] == ["X1", "X2"]
+
+
+async def test_each_question_is_recorded_with_its_number_adding_the_column_once():
+    lesson = [expression_page(f"N{i}", "L1", f"new {i}", f"situation {i}") for i in range(3)]
+    client, jobs, _ = quiz_setup([lesson_page("L1", "2026-09-15", "Plans")], lesson)
+    await jobs.run_english_quiz()
+    assert [p["Position"]["number"] for _, p in client.created] == [1, 2, 3]
+    assert client.added_properties == [("ds_reviews", "Position", {"number": {}})]
+
+
+async def test_the_quiz_still_goes_out_when_position_cannot_be_added():
+    from alliegent.integrations.notion import NotionError
+
+    lesson = [expression_page("N0", "L1", "new", "situation")]
+    client, jobs, sent = quiz_setup([lesson_page("L1", "2026-09-15", "Plans")], lesson)
+
+    async def refuse(*_):
+        raise NotionError(403, "restricted_resource", "no")
+
+    client.add_property = refuse
+    await jobs.run_english_quiz()
+    assert sent and len(client.created) == 1
+    assert "Position" not in client.created[0][1]
+
+
+# -- today's lesson only -------------------------------------------------------
+
+
+async def test_today_only_keeps_due_reviews_out_of_a_lesson_quiz():
+    lesson = [expression_page(f"N{i}", "L1", f"new {i}", f"new situation {i}") for i in range(3)]
+    old = [expression_page(f"O{i}", "L0", f"old {i}", f"old situation {i}") for i in range(3)]
+    reviews = [review_page(f"R{i}", f"O{i}", "2026-09-14", "Missed") for i in range(3)]
+    client, jobs, sent = review_setup(
+        [lesson_page("L1", "2026-09-15", "Plans")], lesson + old, reviews
+    )
+    jobs.config.schedule.english_quiz_today_only = True
+    await jobs.run_english_quiz()
+    assert "🔁" not in sent[0][0] and "**4.**" not in sent[0][0]
+    asked = [p["Expression"]["relation"][0]["id"] for _, p in client.created]
+    assert asked == ["N0", "N1", "N2"]
+
+
+async def test_today_only_leaves_review_only_days_as_they_were():
+    old = [expression_page("O1", "L0", "old", "old situation")]
+    _, jobs, sent = review_setup(
+        [], old, [review_page("R1", "O1", "2026-09-14", "Missed")], alone=True
+    )
+    jobs.config.schedule.english_quiz_today_only = True
+    await jobs.run_english_quiz()
+    assert "old situation" in sent[0][0]
+
+
 # -- questions between lessons -----------------------------------------------
 
 

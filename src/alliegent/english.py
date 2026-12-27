@@ -40,7 +40,7 @@ import httpx
 
 from .config import Config
 from .integrations import notion as n
-from .integrations.notion import NotionClient
+from .integrations.notion import NotionClient, NotionError
 
 log = logging.getLogger(__name__)
 
@@ -50,6 +50,8 @@ QUIZ_SIZE = 5
 # Of the five, how many come from today's lesson; the rest are reviews that
 # have come due. Either side fills in for the other when it runs short.
 LESSON_SHARE = 3
+# The Reviews column holding each question's number within its quiz.
+POSITION = "Position"
 # Days until an expression is asked again, by how many times in a row it has
 # been answered Correct. A miss starts it over; Close holds it where it is.
 REVIEW_INTERVALS = (1, 3, 7, 21)
@@ -653,6 +655,7 @@ class EnglishService:
             "reviews": reviews_db,
         }
         self._ds: dict[str, str] = {}
+        self._position_ready: bool | None = None
 
     async def _source(self, name: str) -> str:
         if name not in self._ds:
@@ -758,21 +761,49 @@ class EnglishService:
         for lesson_id in lesson_ids:
             await self._client.update_page(lesson_id, {"Quizzed": n.checkbox(True)})
 
+    async def _ensure_position(self, ds: str) -> bool:
+        """Whether Reviews has the Position column, adding it if it is missing.
+
+        Position is the question's number in its quiz. It is what puts answers
+        back on the right questions: the rows of one quiz are created within
+        the same second, so Notion's created time ties and cannot order them.
+        If the column cannot be added the quiz still goes out, ordered by
+        created time as before.
+        """
+        if self._position_ready is None:
+            schema = await self._client.get_schema(ds)
+            if POSITION in schema:
+                self._position_ready = True
+            else:
+                try:
+                    await self._client.add_property(ds, POSITION, {"number": {}})
+                    log.info("added %s to the Reviews database", POSITION)
+                    self._position_ready = True
+                except NotionError as exc:
+                    log.warning(
+                        "could not add %s to Reviews (%s); add a Number property "
+                        "named %s by hand to keep quiz answers in order",
+                        POSITION, exc, POSITION,
+                    )
+                    self._position_ready = False
+        return self._position_ready
+
     async def record_questions(
         self, day: date, questions: list[Expression], quiz_message: str
     ) -> None:
         ds = await self._source("reviews")
-        for expression in questions:
-            await self._client.create_page(
-                ds,
-                {
-                    "Prompt": n.title(expression.context or expression.phrase),
-                    "Expression": n.relation([expression.id]),
-                    "Asked At": n.date_prop(day),
-                    "Result": n.select("Pending"),
-                    "Quiz Message": n.rich_text(quiz_message),
-                },
-            )
+        numbered = await self._ensure_position(ds)
+        for position, expression in enumerate(questions, start=1):
+            properties = {
+                "Prompt": n.title(expression.context or expression.phrase),
+                "Expression": n.relation([expression.id]),
+                "Asked At": n.date_prop(day),
+                "Result": n.select("Pending"),
+                "Quiz Message": n.rich_text(quiz_message),
+            }
+            if numbered:
+                properties[POSITION] = n.number(position)
+            await self._client.create_page(ds, properties)
 
     async def pending_for(self, quiz_message: str) -> list[Review]:
         """The unanswered questions of one quiz, in the order they were asked."""
@@ -782,9 +813,12 @@ class EnglishService:
             if n.read_text(page, "Quiz Message") != quiz_message:
                 continue
             related = n.read_relation_ids(page, "Expression")
+            position = n.read_number(page, POSITION)
             rows.append(
                 (
-                    n.read_created(page),
+                    # Position first; created time only for rows written
+                    # before Position existed, whose quizzes are long closed.
+                    (position is None, position or 0, n.read_created(page)),
                     Review(
                         id=page["id"],
                         prompt=n.read_title(page, "Prompt"),
