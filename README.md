@@ -315,7 +315,7 @@ Answers are read as a **reply to the quiz message**, which is how they are told 
 
 On days without a lesson a short review-only quiz of up to two due phrases goes out, and nothing at all otherwise. `english_review_without_lesson = false` under `[schedule]` makes those days silent again, leaving due reviews for the next lesson's quiz.
 
-`english_quiz_today_only = true` under `[schedule]` keeps earlier phrases out of lesson-day quizzes: the quiz is today's lesson alone, up to five questions, and three expressions make three questions. Results are still recorded, so the schedule keeps running for review-only days.
+`english_quiz_today_only = true` under `[schedule]` keeps earlier phrases out of lesson-day quizzes: the quiz is today's lesson alone, up to five questions, and three expressions make three questions. Results are still recorded, so the schedule keeps running if review-only days are turned on.
 
 Each Reviews row carries a **Position**, the question's number in its quiz, and answers are matched back by it. The rows of one quiz are written within the same second, so Notion's created time ties and once put answers on the wrong questions. The bot adds the Number column itself the first time it records a quiz; if the integration may not change the database, add a Number property named `Position` by hand.
 
