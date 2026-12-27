@@ -240,9 +240,28 @@ async def test_a_day_without_a_lesson_is_silent():
     assert sent == []
 
 
-async def test_yesterdays_lesson_is_not_tonights_quiz():
+async def test_a_lesson_reviewed_a_day_late_is_still_quizzed():
     client, jobs, sent = quiz_setup(
-        [lesson_page("L1", "2026-09-14", "Old")],
+        [lesson_page("L1", "2026-09-14", "Late")],
+        [expression_page("X1", "L1", "phrase", "late context")],
+    )
+    await jobs.run_english_quiz()
+    assert "late context" in sent[0][0]
+    assert ("L1", {"Quizzed": {"checkbox": True}}) in client.updated
+
+
+async def test_a_lesson_already_quizzed_is_not_asked_again_later():
+    _, jobs, sent = quiz_setup(
+        [lesson_page("L1", "2026-09-14", "Old", quizzed=True)],
+        [expression_page("X1", "L1", "phrase", "context")],
+    )
+    await jobs.run_english_quiz()
+    assert sent == []
+
+
+async def test_a_lesson_older_than_the_catch_up_window_is_left_alone():
+    _, jobs, sent = quiz_setup(
+        [lesson_page("L1", "2026-09-07", "Long ago")],
         [expression_page("X1", "L1", "phrase", "context")],
     )
     await jobs.run_english_quiz()

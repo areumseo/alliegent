@@ -748,6 +748,33 @@ class EnglishService:
                 )
         return out
 
+    async def unquizzed_lessons(self, today: date, days: int) -> list[Lesson]:
+        """Lessons not yet quizzed, from today back `days` days, oldest first.
+
+        A lesson whose material reaches Notion a day or two late -- reviewed
+        later than the lesson itself -- still gets its quiz. The window keeps
+        rows from long before the quiz existed from all arriving at once.
+        """
+        ds = await self._source("lessons")
+        earliest = today - timedelta(days=days)
+        out = []
+        async for page in self._client.query(ds):
+            day = n.read_date(page, "Date")
+            if day is None or not earliest <= day <= today:
+                continue
+            if n.read_checkbox(page, "Quizzed"):
+                continue
+            out.append(
+                Lesson(
+                    id=page["id"],
+                    day=day,
+                    topic=n.read_text(page, "Topic") or n.read_title(page, "Name"),
+                    quizzed=False,
+                )
+            )
+        out.sort(key=lambda lesson: lesson.day)
+        return out
+
     async def expressions_for(self, lesson_ids: set[str]) -> list[Expression]:
         ds = await self._source("expressions")
         out = []

@@ -26,6 +26,8 @@ english_quiz = "20:30"              # English: quiz on today's lesson plus due r
 english_review_without_lesson = false
 # On lesson days, quiz only today's lesson: no earlier phrases mixed in (3 expressions = 3 questions).
 english_quiz_today_only = true
+# A lesson not quizzed yet is still asked up to this many days after its date (material fed late).
+english_quiz_catch_up_days = 7
 # Nudge about today's unfinished items. One in the afternoon while the day
 # can still change, one at night to close it out. Silent when nothing is left.
 incomplete_alert = ["14:00", "19:30"]
